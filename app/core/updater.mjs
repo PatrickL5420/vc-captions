@@ -1,0 +1,133 @@
+// Updates the installed app from GitHub releases.
+//
+// The installer lays the app out like this, so an update never has to replace
+// files that are in use:
+//
+//   VoiceCaptions\
+//     VoiceCaptions.cmd       launcher: runs the version named in current.txt
+//     current.txt             e.g. 0.3.0
+//     versions\0.3.0\         app files and node\node.exe
+//
+// An update unpacks the new version next to the old one, points current.txt at
+// it, and restarts. The previous version is kept for one update, then removed.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
+
+import { APP_DIR } from "./paths.mjs";
+import { untar } from "./untar.mjs";
+
+const pkg = JSON.parse(readFileSync(join(APP_DIR, "package.json"), "utf8"));
+export const VERSION = pkg.version;
+const REPO = pkg.repository?.url?.match(/github\.com\/([^/]+\/[^/.]+)/)?.[1] ?? "PatrickL5420/vc-captions";
+const API = process.env.VC_CAPTIONS_UPDATE_API ?? "https://api.github.com";
+const TAG = /^app-v(\d+\.\d+\.\d+)$/;
+
+export function compareVersions(a, b) {
+    const pa = a.split(".").map(Number);
+    const pb = b.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+    return 0;
+}
+
+/** The install folder, if this copy was installed with the installer. */
+export function installRoot() {
+    const versionsDir = dirname(APP_DIR);
+    if (basename(versionsDir) !== "versions") return null;
+    const root = dirname(versionsDir);
+    return existsSync(join(root, "current.txt")) ? root : null;
+}
+
+export const canSelfUpdate = () => installRoot() !== null;
+export const releasesPage = () => `https://github.com/${REPO}/releases`;
+
+/** Returns { current, latest, available, asset, page }. */
+export async function checkForUpdate({ signal } = {}) {
+    const res = await fetch(`${API}/repos/${REPO}/releases?per_page=30`, {
+        signal,
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "VoiceCaptions-updater" },
+    });
+    if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status}`);
+    let best = null;
+    for (const r of await res.json()) {
+        const m = TAG.exec(r.tag_name ?? "");
+        if (!m || r.draft || r.prerelease) continue;
+        if (!best || compareVersions(m[1], best.version) > 0) best = { version: m[1], release: r };
+    }
+    const available = !!best && compareVersions(best.version, VERSION) > 0;
+    const asset = best?.release.assets?.find(a => a.name === `VoiceCaptions-update-v${best.version}.tar.gz`) ?? null;
+    return {
+        current: VERSION,
+        latest: best?.version ?? VERSION,
+        available,
+        asset: asset ? { url: asset.browser_download_url, size: asset.size } : null,
+        page: best?.release.html_url ?? releasesPage(),
+    };
+}
+
+/** Downloads and unpacks an update next to the running version. */
+export async function installUpdate(info, { onProgress, signal } = {}) {
+    const root = installRoot();
+    if (!root) throw new Error("This copy wasn't installed with the installer, so it can't update itself.");
+    if (!info?.asset) throw new Error("This release has no update file.");
+
+    const versions = join(root, "versions");
+    const dest = join(versions, info.latest);
+    const staging = `${dest}.partial`;
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    try {
+        const res = await fetch(info.asset.url, { signal, headers: { "User-Agent": "VoiceCaptions-updater" } });
+        if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
+        const total = Number(res.headers.get("content-length")) || info.asset.size || 0;
+        let received = 0;
+        let last = 0;
+        const source = Readable.fromWeb(res.body);
+        source.on("data", c => {
+            received += c.length;
+            if (Date.now() - last > 200) {
+                last = Date.now();
+                onProgress?.({ received, total });
+            }
+        });
+        await pipeline(source, createGunzip(), untar(staging), { signal });
+        if (!existsSync(join(staging, "app.mjs")) || !existsSync(join(staging, "node", "node.exe"))) {
+            throw new Error("The update file is incomplete.");
+        }
+        rmSync(dest, { recursive: true, force: true });
+        renameSync(staging, dest);
+    } finally {
+        rmSync(staging, { recursive: true, force: true });
+    }
+
+    const tmp = join(root, "current.txt.tmp");
+    writeFileSync(tmp, info.latest);
+    renameSync(tmp, join(root, "current.txt"));
+    onProgress?.({ received: 1, total: 1 });
+}
+
+/** Removes versions older than the one before the running version. */
+export function cleanOldVersions() {
+    const root = installRoot();
+    if (!root) return;
+    const versionsDir = join(root, "versions");
+    const keep = new Set([basename(APP_DIR)]);
+    const others = readdirSync(versionsDir)
+        .filter(v => /^\d+\.\d+\.\d+$/.test(v) && !keep.has(v) && compareVersions(v, VERSION) < 0)
+        .sort(compareVersions);
+    const previous = others.pop();
+    if (previous) keep.add(previous);
+    for (const v of readdirSync(versionsDir)) {
+        if (keep.has(v)) continue;
+        if (/^\d+\.\d+\.\d+(\.partial)?$/.test(v) && (v.endsWith(".partial") || compareVersions(v, VERSION) < 0)) {
+            rmSync(join(versionsDir, v), { recursive: true, force: true });
+        }
+    }
+}
+
+export function launcherPath() {
+    const root = installRoot();
+    return root ? join(root, "VoiceCaptions.cmd") : null;
+}

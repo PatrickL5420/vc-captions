@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Command-line version of the helper (no window). For the app with a window, run app.mjs.
+// Command-line version of VoiceCaptions (no window), for scripts. The app is app.mjs.
 //
 //   node server.mjs --engine deepgram            (needs DEEPGRAM_API_KEY)
 //   node server.mjs --engine sherpa --model ./models/<folder>
@@ -13,6 +13,7 @@
 //   --language en                DEEPGRAM_LANGUAGE     ("multi" for mixed languages)
 //   --model <folder>             SHERPA_MODEL_DIR      default: the standard English model in ./models
 //   --threads 2                  SHERPA_THREADS
+import { appendFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { modelDir } from "./core/models.mjs";
@@ -35,12 +36,15 @@ const { values: args } = parseArgs({
 const env = process.env;
 const deepgramKey = args["deepgram-key"] ?? env.DEEPGRAM_API_KEY;
 const engine = (args.engine ?? env.CAPTIONS_ENGINE ?? (deepgramKey ? "deepgram" : "sherpa")) === "deepgram" ? "deepgram" : "local";
-const log = msg => console.error(`[helper] ${msg}`);
+const log = msg => console.error(`[voicecaptions] ${msg}`);
+const transcript = args.transcript ?? env.CAPTIONS_TRANSCRIPT;
 
 const service = new CaptionService();
 service.on("log", log);
 service.on("caption", c => {
-    if (c.final && !args.quiet) console.log(`${c.name}: ${c.text}`);
+    if (!c.final) return;
+    if (!args.quiet) console.log(`${c.name}: ${c.text}`);
+    if (transcript) appendFileSync(transcript, `[${new Date(c.at).toISOString()}] ${c.name}: ${c.text}\n`);
 });
 
 try {
@@ -52,7 +56,6 @@ try {
         modelDir: args.model ?? env.SHERPA_MODEL_DIR ?? modelDir("standard"),
         threads: Number(args.threads ?? env.SHERPA_THREADS ?? 2),
         port: Number(args.port ?? env.CAPTIONS_PORT ?? 7317),
-        transcriptFile: args.transcript ?? env.CAPTIONS_TRANSCRIPT,
     });
 } catch (e) {
     log(e.message);

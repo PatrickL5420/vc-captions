@@ -2,7 +2,7 @@
 // One recognizer is shared; each speaker gets their own stream.
 import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { SAMPLE_RATE } from "../protocol.mjs";
 
@@ -105,5 +105,5 @@ export function createSherpaEngine({ modelDir, threads = 2, provider = "cpu", lo
         };
     }
 
-    return { name: `sherpa-onnx (${modelDir})`, createSession, close() { } };
+    return { name: `sherpa-onnx (${basename(modelDir)})`, createSession, close() { } };
 }

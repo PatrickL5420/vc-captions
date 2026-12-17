@@ -1,8 +1,12 @@
 #!/usr/bin/env node
-// Pretends to be the plugin: streams WAV files to the helper in real time, each as a
+// Pretends to be the plugin: streams WAV files to VoiceCaptions in real time, each as a
 // different fake Discord user, and prints the captions that come back.
 //
 //   node test-client.mjs a.wav [b.wav ...] [--port 7317] [--fast]
+//                        [--channel General --server "My Server"] [--hold 30]
+//
+// --channel reports a voice call, like the plugin does, so a session is recorded.
+// --hold keeps the connection (and the call) open for that many seconds afterwards.
 //
 // WAV files must be 16-bit PCM mono at 16 kHz (the sherpa model's test_wavs are).
 import { readFileSync } from "node:fs";
@@ -13,7 +17,13 @@ import { encodeAudio, encodeControl, SAMPLE_RATE } from "./protocol.mjs";
 
 const { values: args, positionals: files } = parseArgs({
     allowPositionals: true,
-    options: { port: { type: "string", default: "7317" }, fast: { type: "boolean", default: false } },
+    options: {
+        port: { type: "string", default: "7317" },
+        fast: { type: "boolean", default: false },
+        channel: { type: "string" },
+        server: { type: "string" },
+        hold: { type: "string", default: "0" },
+    },
 });
 if (!files.length) {
     console.error("usage: node test-client.mjs <file.wav> [more.wav ...] [--port 7317] [--fast]");
@@ -59,11 +69,15 @@ socket.on("data", data => {
     }
 });
 socket.on("error", e => {
-    console.error(`Could not reach the helper: ${e.message}`);
+    console.error(`Could not reach VoiceCaptions: ${e.message}`);
     process.exit(1);
 });
 
 socket.on("connect", async () => {
+    if (args.channel) {
+        const channel = { id: "200000000000000001", name: args.channel, guildId: args.server ? "300000000000000001" : null, guildName: args.server ?? null };
+        socket.write(encodeControl({ type: "voice", channel }));
+    }
     for (const s of speakers) socket.write(encodeControl({ type: "name", userId: s.userId, name: s.name }));
     const chunk = SAMPLE_RATE / 10; // 100 ms, same as the plugin
     const longest = Math.max(...speakers.map(s => s.pcm.length));
@@ -75,5 +89,5 @@ socket.on("connect", async () => {
         if (!args.fast) await new Promise(r => setTimeout(r, 100));
     }
     // Give the engine time to send its last finals.
-    setTimeout(() => socket.end(), 3000);
+    setTimeout(() => socket.end(), 3000 + Number(args.hold) * 1000);
 });

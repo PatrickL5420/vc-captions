@@ -1,11 +1,13 @@
 /*
  * VoiceCaptions: runs in Discord's main (Node) process.
- * Forwards audio to the local helper over TCP, which avoids the page's CSP.
+ * Forwards audio to the VoiceCaptions app over TCP, which avoids the page's CSP.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { IpcMainInvokeEvent } from "electron";
+import { type IpcMainInvokeEvent, shell } from "electron";
+import { existsSync } from "fs";
 import { createConnection, Socket } from "net";
+import { join } from "path";
 
 const FRAME_AUDIO = 1;
 const FRAME_JSON = 2;
@@ -71,7 +73,7 @@ export function sendControl(_: IpcMainInvokeEvent, message: Record<string, unkno
     return true;
 }
 
-/** Returns helper messages received since the last call. */
+/** Returns app messages received since the last call. */
 export function drain(_: IpcMainInvokeEvent) {
     const messages = inbox;
     inbox = [];
@@ -84,4 +86,18 @@ export function disconnect(_: IpcMainInvokeEvent) {
     connected = false;
     inbox = [];
     pending = "";
+}
+
+/** Where the installer puts the app, plus a path set in the plugin's settings. */
+function launcherCandidates(customPath: string) {
+    const list = [customPath?.trim()];
+    if (process.env.LOCALAPPDATA) list.push(join(process.env.LOCALAPPDATA, "Programs", "VoiceCaptions", "VoiceCaptions.cmd"));
+    return list.filter((p): p is string => !!p);
+}
+
+/** Starts the VoiceCaptions app as if you double-clicked it. Returns an error message, or "" on success. */
+export async function launchApp(_: IpcMainInvokeEvent, customPath: string) {
+    const launcher = launcherCandidates(customPath).find(p => existsSync(p));
+    if (!launcher) return "VoiceCaptions isn't installed. Install it, or set its path in the plugin settings.";
+    return shell.openPath(launcher);
 }

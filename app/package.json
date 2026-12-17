@@ -1,8 +1,12 @@
 {
-  "name": "vc-captions-helper",
-  "version": "0.2.0",
+  "name": "voicecaptions",
+  "version": "0.3.0",
   "private": true,
-  "description": "Speech-to-text helper for the VoiceCaptions Vencord plugin (Deepgram or on-device sherpa-onnx), with a small local app.",
+  "description": "VoiceCaptions: live, per-speaker captions for Discord voice calls (on-device or Deepgram).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PatrickL5420/vc-captions"
+  },
   "type": "module",
   "main": "app.mjs",
   "engines": {

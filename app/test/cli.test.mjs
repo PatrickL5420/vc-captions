@@ -1,4 +1,4 @@
-// End-to-end tests for the helper: starts server.mjs, plays WAV files through
+// End-to-end tests for the command-line app: starts server.mjs, plays WAV files through
 // test-client.mjs, and checks the captions that come back.
 //
 //   npm test                 (sherpa test is skipped if the model isn't downloaded)
@@ -12,20 +12,22 @@ import { promisify } from "node:util";
 
 import { WebSocketServer } from "ws";
 
+import { modelDir as modelDirFor } from "../core/models.mjs";
+
 const run = promisify(execFile);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const modelDir = join(root, "models", "sherpa-onnx-streaming-zipformer-en-2023-06-26");
+const modelDir = modelDirFor("standard");
 const wavs = join(modelDir, "test_wavs");
 
-function startHelper(args, env = {}) {
+function startCli(args, env = {}) {
     const proc = spawn(process.execPath, ["server.mjs", "--quiet", ...args], { cwd: root, env: { ...process.env, ...env } });
     let stderr = "";
     const ready = new Promise((resolve, reject) => {
         proc.stderr.on("data", d => {
             stderr += d;
-            if (stderr.includes("listening on")) resolve();
+            if (stderr.includes("listening for Discord on")) resolve();
         });
-        proc.on("exit", code => reject(new Error(`helper exited (${code}):\n${stderr}`)));
+        proc.on("exit", code => reject(new Error(`app exited (${code}):\n${stderr}`)));
     });
     return { proc, ready, logs: () => stderr };
 }
@@ -36,14 +38,14 @@ async function client(port, files) {
 }
 
 test("sherpa: two simultaneous speakers are transcribed and labeled", { skip: !existsSync(modelDir) && "model not downloaded (run ./download-model.sh)" }, async () => {
-    const helper = startHelper(["--engine", "sherpa", "--port", "7391"]);
+    const cli = startCli(["--engine", "sherpa", "--port", "7391"]);
     try {
-        await helper.ready;
+        await cli.ready;
         const finals = (await client(7391, [join(wavs, "0.wav"), join(wavs, "1.wav")])).join("\n").toLowerCase();
         assert.match(finals, /speaker 1: after early nightfall the yellow lamps/);
         assert.match(finals, /speaker 2: god as a direct consequence of the sin/);
     } finally {
-        helper.proc.kill();
+        cli.proc.kill();
     }
 });
 
@@ -71,15 +73,15 @@ test("deepgram: audio, interim and final results flow through a mock server", as
 
     // Any 16 kHz mono WAV works; generate one if the model isn't downloaded.
     const wav = existsSync(join(wavs, "0.wav")) ? join(wavs, "0.wav") : await toneWav();
-    const helper = startHelper(["--engine", "deepgram", "--port", "7393"], { DEEPGRAM_API_KEY: "test-key", DEEPGRAM_URL: "ws://127.0.0.1:7392" });
+    const cli = startCli(["--engine", "deepgram", "--port", "7393"], { DEEPGRAM_API_KEY: "test-key", DEEPGRAM_URL: "ws://127.0.0.1:7392" });
     try {
-        await helper.ready;
+        await cli.ready;
         const finals = await client(7393, [wav]);
-        assert.ok(finalized, "helper should send Finalize at utterance end");
+        assert.ok(finalized, "app should send Finalize at utterance end");
         assert.ok(bytes > 16000, `expected audio at the mock, got ${bytes} bytes`);
         assert.deepEqual(finals, ["FINAL   Speaker 1: hello from mock"]);
     } finally {
-        helper.proc.kill();
+        cli.proc.kill();
         wss.close();
     }
 });

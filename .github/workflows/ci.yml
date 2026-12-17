@@ -1,15 +1,15 @@
 name: CI
 
-# The plugin and the helper are released separately:
+# The plugin and the app are released separately:
 #   plugin-v1.2.3  -> Vencord build with the plugin   (version in plugin/package.json)
-#   helper-v1.2.3  -> Windows helper app, Node.js bundled   (version in helper/package.json)
+#   app-v1.2.3     -> Windows installer and update file   (version in app/package.json)
 # To release, raise the version and push to main. CI publishes any version
-# that has no release yet.
+# that has no release yet. Installed apps find new app-v releases and update themselves.
 
 on:
   push:
     branches: [main]
-    tags: ["plugin-v*", "helper-v*"]
+    tags: ["plugin-v*", "app-v*"]
   pull_request:
   release:
     types: [published]
@@ -34,14 +34,14 @@ env:
   SHERPA_MODEL: sherpa-onnx-streaming-zipformer-en-2023-06-26
 
 jobs:
-  helper:
-    name: Helper (Windows)
+  app:
+    name: App (Windows)
     if: ${{ !startsWith(github.ref, 'refs/tags/plugin-v') }}
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
-        working-directory: helper
+        working-directory: app
     steps:
       - uses: actions/checkout@v7
 
@@ -49,7 +49,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: helper/package-lock.json
+          cache-dependency-path: app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -58,7 +58,7 @@ jobs:
         id: model-cache
         uses: actions/cache@v6
         with:
-          path: helper/models/${{ env.SHERPA_MODEL }}
+          path: app/models/${{ env.SHERPA_MODEL }}
           key: sherpa-model-${{ env.SHERPA_MODEL }}
 
       - name: Download speech model
@@ -66,48 +66,69 @@ jobs:
         run: ./download-model.sh "$SHERPA_MODEL"
 
       - name: Run tests
-        run: npm test
+        run: VC_CAPTIONS_MODELS="$PWD/models" VC_CAPTIONS_DATA="$(cygpath -u "$RUNNER_TEMP")/test-data" npm test
 
-      - name: Package the Windows app
+      - name: Package the app with Node.js
         run: |
-          out="$RUNNER_TEMP/VoiceCaptions-Helper"
-          mkdir -p "$out/node"
-          cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json core engines ui "Start VoiceCaptions.cmd" "$out/"
-          (cd "$out" && npm ci --omit=dev --no-audit --no-fund)
-          cp "$(dirname "$(command -v node)")/node.exe" "$out/node/node.exe"
-          printf '%s\r\n' \
-            "VoiceCaptions helper $(node -p 'require("./package.json").version')" \
-            "" \
-            "1. Double-click \"Start VoiceCaptions.cmd\". The app opens in your browser." \
-            "2. Pick how to recognize speech: on this PC (download a model in the app) or Deepgram (paste an API key)." \
-            "3. Click Start captions, then join a call in Vesktop with the VoiceCaptions plugin turned on." \
-            "" \
-            "Keep the black window open while you use captions. Close it to quit." \
-            "More help: https://github.com/${{ github.repository }}" > "$out/README.txt"
+          tmp=$(cygpath -u "$RUNNER_TEMP")
+          version=$(node -p 'require("./package.json").version')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          stage="$tmp/stage"
+          mkdir -p "$stage/node" "$tmp/out"
+          cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json core engines ui "$stage/"
+          (cd "$stage" && npm ci --omit=dev --no-audit --no-fund)
+          cp "$(dirname "$(command -v node)")/node.exe" "$stage/node/node.exe"
+          (cd "$stage" && ./node/node.exe -e 'require("sherpa-onnx-node"); console.log("speech engine loads")')
+          # What installed copies download to update themselves.
+          tar -czf "$tmp/out/VoiceCaptions-update-v$version.tar.gz" -C "$stage" .
 
-      - name: Check the packaged app starts with its own Node.js
+      - name: Build the installer
+        working-directory: installer
+        env:
+          MSYS_NO_PATHCONV: 1
         run: |
-          out="$RUNNER_TEMP/VoiceCaptions-Helper"
-          (cd "$out" && ./node/node.exe -e 'require("sherpa-onnx-node"); console.log("speech engine loads")')
-          "$out/node/node.exe" "$out/app.mjs" --no-open --gui-port 7398 &
-          pid=$!
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$iscc" ] || choco install innosetup -y --no-progress
+          "$iscc" /Q "/DAppVersion=$VERSION" "/DStage=$RUNNER_TEMP\stage" "/DOutDir=$RUNNER_TEMP\out" VoiceCaptions.iss
+          ls -la "$(cygpath -u "$RUNNER_TEMP")/out"
+
+      - name: Check that it installs, starts and uninstalls
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: |
+          tmp=$(cygpath -u "$RUNNER_TEMP")
+          "$tmp/out/VoiceCaptions-Setup-$VERSION.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$RUNNER_TEMP\setup.log"
+          root="$(cygpath -u "$LOCALAPPDATA")/Programs/VoiceCaptions"
+          ls "$root" "$root/versions"
+          [ "$(cat "$root/current.txt")" = "$VERSION" ] || { echo "current.txt doesn't name $VERSION"; exit 1; }
+
+          # Start it the way the shortcut does, through the launcher.
+          (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398" < /dev/null > "$tmp/app.log" 2>&1) &
           for _ in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:7398/health; then ok=1; break; fi
+            if health=$(curl -sf http://127.0.0.1:7398/health); then break; fi
             sleep 1
           done
-          kill "$pid" || true
-          rm -f "$out/settings.json"
-          [ "${ok:-}" = 1 ] || { echo "packaged app didn't start"; exit 1; }
+          echo "health: ${health:-none}"
+          cat "$tmp/app.log"
+          case "${health:-}" in *"\"version\":\"$VERSION\""*) ;; *) echo "installed app didn't start"; exit 1 ;; esac
+
+          # The uninstaller stops the running app and removes everything but the user's data.
+          "$root/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          for _ in $(seq 1 60); do [ -d "$root/versions" ] || break; sleep 1; done
+          [ ! -d "$root/versions" ] || { echo "uninstall left files behind"; ls -R "$root" | head -50; exit 1; }
+          echo "installed, started and uninstalled"
 
       - name: Upload Windows app
         uses: actions/upload-artifact@v7
         with:
-          name: voicecaptions-helper-windows
-          path: ${{ runner.temp }}/VoiceCaptions-Helper
+          name: voicecaptions-windows
+          path: |
+            ${{ runner.temp }}/out/*.exe
+            ${{ runner.temp }}/out/*.tar.gz
 
   plugin:
     name: Plugin (Vencord build)
-    if: ${{ !startsWith(github.ref, 'refs/tags/helper-v') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/app-v') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -164,14 +185,14 @@ jobs:
 
   release:
     name: Publish releases
-    # On main: release each part whose version (helper/package.json, plugin/package.json)
-    # has no release yet. For a plugin-v*/helper-v* tag or a release made on GitHub:
+    # On main: release each part whose version (app/package.json, plugin/package.json)
+    # has no release yet. For a plugin-v*/app-v* tag or a release made on GitHub:
     # attach the files to that release.
-    needs: [helper, plugin]
+    needs: [app, plugin]
     if: >-
       !cancelled() && !failure() &&
       (github.event_name == 'push' || github.event_name == 'release') &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/plugin-v') || startsWith(github.ref, 'refs/tags/helper-v'))
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/plugin-v') || startsWith(github.ref, 'refs/tags/app-v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -189,41 +210,48 @@ jobs:
         run: |
           set -euo pipefail
 
-          package() { # part version -> zip file name
-            if [ "$1" = helper ]; then
-              file="VoiceCaptions-Helper-Windows-$2.zip"
-              # Unzips to a folder named VoiceCaptions-Helper.
-              [ -d VoiceCaptions-Helper ] || cp -r artifacts/voicecaptions-helper-windows VoiceCaptions-Helper
-              zip -qr "$file" VoiceCaptions-Helper
+          files() { # part version -> files to attach, one per line
+            if [ "$1" = app ]; then
+              echo "artifacts/voicecaptions-windows/VoiceCaptions-Setup-${2#v}.exe"
+              echo "artifacts/voicecaptions-windows/VoiceCaptions-update-$2.tar.gz"
             else
               file="vencord-with-voicecaptions-$2.zip"
-              (cd artifacts/vencord-with-voicecaptions && zip -qr "../../$file" .)
+              [ -f "$file" ] || (cd artifacts/vencord-with-voicecaptions && zip -qr "../../$file" .)
+              echo "$file"
             fi
-            echo "$file"
           }
 
-          title() { [ "$1" = helper ] && echo "Helper $2" || echo "Plugin $2"; }
+          title() { [ "$1" = app ] && echo "VoiceCaptions $2" || echo "Plugin $2"; }
+
+          notes() {
+            if [ "$1" = app ]; then
+              echo "Download **VoiceCaptions-Setup-${2#v}.exe** and run it. Copies installed with an earlier setup update themselves from the app."
+            else
+              echo "Vencord build with the VoiceCaptions plugin. See the README for how to use it with Vesktop."
+            fi
+          }
+
+          publish() { # tag part version
+            mapfile -t attach < <(files "$2" "$3")
+            ls -la "${attach[@]}"
+            if gh release view "$1" >/dev/null 2>&1; then
+              gh release upload "$1" "${attach[@]}" --clobber
+            else
+              gh release create "$1" --target "$GITHUB_SHA" --title "$(title "$2" "$3")" --notes "$(notes "$2" "$3")" --generate-notes "${attach[@]}"
+            fi
+            echo "Published $1"
+          }
 
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            for part in helper plugin; do
+            for part in app plugin; do
               version="v$(jq -r .version "$part/package.json")"
-              tag="$part-$version"
-              if gh release view "$tag" >/dev/null 2>&1; then
-                echo "$tag is already released."
-                continue
+              if gh release view "$part-$version" >/dev/null 2>&1; then
+                echo "$part-$version is already released."
+              else
+                publish "$part-$version" "$part" "$version"
               fi
-              file=$(package "$part" "$version")
-              gh release create "$tag" --target "$GITHUB_SHA" --title "$(title "$part" "$version")" --generate-notes "$file"
-              echo "Released $tag"
             done
           else
             tag="$GITHUB_REF_NAME"
-            part="${tag%%-*}"
-            version="${tag#*-}"
-            file=$(package "$part" "$version")
-            if gh release view "$tag" >/dev/null 2>&1; then
-              gh release upload "$tag" "$file" --clobber
-            else
-              gh release create "$tag" --title "$(title "$part" "$version")" --generate-notes "$file"
-            fi
+            publish "$tag" "${tag%%-*}" "${tag#*-}"
           fi

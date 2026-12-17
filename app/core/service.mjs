@@ -1,0 +1,246 @@
+// CaptionService: always listens for the Discord plugin (to track whether Discord
+// is open and which call you're in), and runs one speech-to-text session per
+// speaker while captions are on.
+//
+// Events:
+//   state    { state, error, engine, port }      captions on/off
+//   discord  { connected, channel }              channel is null when not in a call
+//   level    { userId, name, level }             0..1 audio level
+//   caption  { userId, name, text, final, at }
+//   speaker-left { userId }
+//   log      string
+import { EventEmitter } from "node:events";
+import { createServer } from "node:net";
+
+import { createDeepgramEngine } from "../engines/deepgram.mjs";
+import { createSherpaEngine } from "../engines/sherpa.mjs";
+import { FRAME_AUDIO, FRAME_JSON, FrameParser } from "../protocol.mjs";
+
+export const TEST_SPEAKER = "mic-test";
+
+function levelOf(pcm) {
+    const n = pcm.length >> 1;
+    if (!n) return 0;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        const s = pcm.readInt16LE(i * 2) / 32768;
+        sum += s * s;
+    }
+    const db = 10 * Math.log10(sum / n + 1e-12);
+    return Math.max(0, Math.min(1, (db + 60) / 60)); // -60 dBFS..0 dBFS -> 0..1
+}
+
+export class CaptionService extends EventEmitter {
+    constructor() {
+        super();
+        this.state = "stopped"; // captions: stopped | starting | running | error
+        this.error = "";
+        this.engine = null;
+        this.server = null;
+        this.port = 0;
+        this.plugins = new Map(); // socket -> { channel, sessions }
+        this.names = new Map([[TEST_SPEAKER, "Microphone test"]]);
+        this.testSession = null;
+    }
+
+    snapshot() {
+        return { state: this.state, error: this.error, engine: this.engine?.name ?? null, port: this.port };
+    }
+
+    discord() {
+        // With several connections (rare: e.g. Vesktop reloading), prefer one that's in a call.
+        const all = [...this.plugins.values()];
+        const inCall = all.find(p => p.channel);
+        return { connected: all.length > 0, channel: inCall?.channel ?? null };
+    }
+
+    setState(state, error = "") {
+        this.state = state;
+        this.error = error;
+        this.emit("state", this.snapshot());
+        for (const socket of this.plugins.keys()) this.sendTo(socket, this.captionsMessage());
+    }
+
+    captionsMessage() {
+        return { type: "captions", on: this.state === "running", state: this.state, error: this.error };
+    }
+
+    log(message) {
+        this.emit("log", message);
+    }
+
+    /** Listens for the plugin. Runs whether or not captions are on. */
+    async listen(port) {
+        if (this.server && this.port === port) return;
+        await this.closeListener();
+        await new Promise((resolve, reject) => {
+            const server = createServer(socket => this.handlePlugin(socket));
+            server.once("error", e => reject(new Error(e.code === "EADDRINUSE"
+                ? `Port ${port} is already in use. Is VoiceCaptions already running?`
+                : e.message)));
+            // Localhost only: never expose call audio to the network.
+            server.listen(port, "127.0.0.1", () => {
+                this.server = server;
+                this.port = port;
+                resolve();
+            });
+        });
+        this.log(`listening for Discord on 127.0.0.1:${port}`);
+    }
+
+    async closeListener() {
+        for (const s of this.plugins.keys()) s.destroy();
+        await new Promise(r => this.server ? this.server.close(() => r()) : r());
+        this.server = null;
+        this.port = 0;
+    }
+
+    /** Turns captions on. config: { engine: "local"|"deepgram", modelDir, deepgramKey, language, threads } */
+    async startEngine(config) {
+        if (this.engine) await this.stopEngine();
+        this.setState("starting");
+        // Let "starting" reach listeners before a model load blocks the thread.
+        await new Promise(r => setTimeout(r, 50));
+        try {
+            this.engine = config.engine === "deepgram"
+                ? createDeepgramEngine({ apiKey: config.deepgramKey, model: config.deepgramModel ?? "nova-3", language: config.language || "en", log: m => this.log(m) })
+                : createSherpaEngine({ modelDir: config.modelDir, threads: config.threads ?? 2, log: m => this.log(m) });
+            this.setState("running");
+            this.log(`captions on: ${this.engine.name}`);
+        } catch (e) {
+            this.engine = null;
+            this.setState("error", e.message);
+            throw e;
+        }
+    }
+
+    async stopEngine() {
+        this.testSession?.close();
+        this.testSession = null;
+        for (const p of this.plugins.values()) {
+            for (const [id, s] of p.sessions) {
+                s.close();
+                this.emit("speaker-left", { userId: id });
+            }
+            p.sessions.clear();
+        }
+        this.engine?.close();
+        this.engine = null;
+        this.setState("stopped");
+    }
+
+    /** Listen and turn captions on (used by the command-line version). */
+    /** Engine first, so audio that arrives as soon as the port opens isn't dropped. */
+    async start(config) {
+        await this.startEngine(config);
+        await this.listen(config.port ?? 7317);
+    }
+
+    async stop() {
+        await this.stopEngine();
+        await this.closeListener();
+    }
+
+    nameOf(userId) {
+        return this.names.get(userId) ?? `User ${userId.slice(-4)}`;
+    }
+
+    makeSession(userId) {
+        return this.engine.createSession(userId, ({ text, final }) => {
+            this.emit("caption", { userId, name: this.nameOf(userId), text, final, at: Date.now() });
+        });
+    }
+
+    sendTo(socket, msg) {
+        if (!socket.destroyed) socket.write(JSON.stringify(msg) + "\n");
+    }
+
+    handlePlugin(socket) {
+        const plugin = { channel: null, sessions: new Map() };
+        this.plugins.set(socket, plugin);
+        this.emit("discord", this.discord());
+        this.log("Discord connected");
+        this.sendTo(socket, this.captionsMessage());
+
+        const session = userId => {
+            let s = plugin.sessions.get(userId);
+            if (!s) {
+                s = this.makeSession(userId);
+                plugin.sessions.set(userId, s);
+            }
+            return s;
+        };
+        const closeSession = userId => {
+            plugin.sessions.get(userId)?.close();
+            plugin.sessions.delete(userId);
+            this.emit("speaker-left", { userId });
+        };
+
+        const onCaption = c => {
+            if (plugin.sessions.has(c.userId)) this.sendTo(socket, { type: "caption", userId: c.userId, text: c.text, final: c.final });
+        };
+        this.on("caption", onCaption);
+
+        const parser = new FrameParser((type, payload) => {
+            if (type === FRAME_AUDIO) {
+                if (!this.engine || payload.length < 10) return;
+                const userId = payload.readBigUInt64BE(0).toString();
+                const pcm = payload.subarray(8);
+                this.emit("level", { userId, name: this.nameOf(userId), level: levelOf(pcm) });
+                session(userId).write(pcm);
+            } else if (type === FRAME_JSON) {
+                let msg;
+                try { msg = JSON.parse(payload.toString("utf8")); } catch { return; }
+                const userId = String(msg.userId ?? "");
+                if (msg.type === "name" && userId) this.names.set(userId, String(msg.name));
+                else if (msg.type === "utterance-end" && userId) plugin.sessions.get(userId)?.endUtterance();
+                else if (msg.type === "user-left" && userId) closeSession(userId);
+                else if (msg.type === "voice") {
+                    const c = msg.channel;
+                    plugin.channel = c && c.id ? {
+                        id: String(c.id),
+                        name: String(c.name ?? ""),
+                        guildId: c.guildId ? String(c.guildId) : null,
+                        guildName: c.guildName ? String(c.guildName) : null,
+                    } : null;
+                    this.emit("discord", this.discord());
+                } else if (msg.type === "set-captions") {
+                    // The Transcribe button in Discord.
+                    this.emit("captions-request", !!msg.on);
+                }
+            }
+        });
+
+        socket.on("data", data => {
+            try {
+                parser.push(data);
+            } catch (e) {
+                this.log(`dropping Discord connection: ${e.message}`);
+                socket.destroy();
+            }
+        });
+        socket.on("error", () => { });
+        socket.on("close", () => {
+            this.off("caption", onCaption);
+            for (const id of [...plugin.sessions.keys()]) closeSession(id);
+            this.plugins.delete(socket);
+            this.log("Discord disconnected");
+            this.emit("discord", this.discord());
+        });
+    }
+
+    /** Audio from the app's microphone test (16 kHz int16 LE). */
+    feedTest(pcm) {
+        if (!this.engine) return;
+        this.testSession ??= this.makeSession(TEST_SPEAKER);
+        this.emit("level", { userId: TEST_SPEAKER, name: this.nameOf(TEST_SPEAKER), level: levelOf(pcm) });
+        this.testSession.write(pcm);
+    }
+
+    endTest() {
+        this.testSession?.endUtterance();
+        this.testSession?.close();
+        this.testSession = null;
+        this.emit("speaker-left", { userId: TEST_SPEAKER });
+    }
+}

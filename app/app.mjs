@@ -1,0 +1,365 @@
+#!/usr/bin/env node
+// VoiceCaptions: serves the app page locally and opens it in your browser.
+//
+//   --gui-port 7316   port for the app page
+//   --no-open         don't open the browser
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+
+import { WebSocketServer } from "ws";
+
+import { downloadModel, isInstalled, modelDir, MODELS, removeModel } from "./core/models.mjs";
+import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR } from "./core/paths.mjs";
+import { Recorder } from "./core/recorder.mjs";
+import { CaptionService } from "./core/service.mjs";
+import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
+import { canSelfUpdate, checkForUpdate, cleanOldVersions, installUpdate, launcherPath, releasesPage, VERSION } from "./core/updater.mjs";
+
+const { values: args } = parseArgs({
+    options: {
+        "gui-port": { type: "string", default: "7316" },
+        "no-open": { type: "boolean", default: false },
+    },
+});
+const guiPort = Number(args["gui-port"]);
+const appUrl = `http://127.0.0.1:${guiPort}/`;
+
+const migrated = migrateOldData();
+let settings = loadSettings();
+const service = new CaptionService();
+const recorder = new Recorder(service, SESSIONS_DIR, {
+    enabled: () => settings.saveSessions,
+    engineName: () => service.engine?.name ?? null,
+});
+const downloads = new Map(); // model id -> { received, total, controller, error }
+const clients = new Set();
+const recentLog = [];
+let update = { checking: false, info: null, error: "", installing: null, ready: false };
+
+function broadcast(msg) {
+    const data = JSON.stringify(msg);
+    for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(data);
+}
+
+function log(message) {
+    const line = `${new Date().toLocaleTimeString()}  ${message}`;
+    recentLog.push(line);
+    if (recentLog.length > 300) recentLog.shift();
+    console.log(line);
+    broadcast({ type: "log", line });
+}
+
+function publicSettings() {
+    const { deepgramKey, ...rest } = settings;
+    return { ...rest, hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "" };
+}
+
+function modelsState() {
+    return MODELS.map(m => {
+        const d = downloads.get(m.id);
+        return {
+            id: m.id,
+            name: m.name,
+            downloadMB: m.downloadMB,
+            installed: isInstalled(m.id),
+            download: d ? { received: d.received, total: d.total, error: d.error ?? "" } : null,
+        };
+    });
+}
+
+function updateState() {
+    const { checking, info, error, installing, ready } = update;
+    return { checking, info, error, installing, ready, canSelfUpdate: canSelfUpdate(), page: info?.page ?? releasesPage() };
+}
+
+service.on("log", log);
+service.on("state", state => broadcast({ type: "state", state }));
+service.on("discord", d => broadcast({ type: "discord", discord: d }));
+service.on("caption", c => broadcast({ type: "caption", ...c }));
+service.on("level", l => broadcast({ type: "level", ...l }));
+service.on("speaker-left", s => broadcast({ type: "speaker-left", ...s }));
+service.on("captions-request", on => {
+    if (on) void startCaptions();
+    else if (!on && service.engine) void service.stopEngine();
+});
+recorder.on("session", s => {
+    if (s) log(`Recording session: ${s.title}`);
+    broadcast({ type: "session", session: s, sessions: recorder.store.list() });
+});
+recorder.on("line", l => broadcast({ type: "line", line: l }));
+recorder.on("error", e => log(`Couldn't save session: ${e.message}`));
+
+/** Returns a problem to show, or null if captions can start. */
+function startProblem() {
+    if (settings.engine === "deepgram") return settings.deepgramKey ? null : "Add a Deepgram API key.";
+    return isInstalled(settings.model) ? null : "Download a speech model.";
+}
+
+async function startCaptions() {
+    if (service.state === "running" || service.state === "starting") return;
+    const problem = startProblem();
+    if (problem) {
+        service.setState("error", problem);
+        return;
+    }
+    try {
+        await service.startEngine({
+            engine: settings.engine,
+            deepgramKey: settings.deepgramKey,
+            language: settings.language,
+            modelDir: modelDir(settings.model),
+        });
+    } catch (e) {
+        log(`Couldn't start captions: ${e.message}`);
+    }
+}
+
+async function startDownload(id) {
+    if (downloads.has(id) && !downloads.get(id).error) return;
+    const controller = new AbortController();
+    const entry = { received: 0, total: 0, controller };
+    downloads.set(id, entry);
+    broadcast({ type: "models", models: modelsState() });
+    try {
+        await downloadModel(id, {
+            signal: controller.signal,
+            onProgress: p => {
+                entry.received = p.received;
+                entry.total = p.total;
+                broadcast({ type: "models", models: modelsState() });
+            },
+        });
+        downloads.delete(id);
+        log(`Downloaded model: ${MODELS.find(m => m.id === id).name}`);
+        if (!isInstalled(settings.model)) settings = { ...DEFAULTS, ...saveSettings({ ...settings, model: id }) };
+        broadcast({ type: "settings", settings: publicSettings() });
+    } catch (e) {
+        if (controller.signal.aborted) downloads.delete(id);
+        else {
+            entry.error = e.message;
+            log(`Model download failed: ${e.message}`);
+        }
+    }
+    broadcast({ type: "models", models: modelsState() });
+}
+
+async function checkUpdate() {
+    if (update.checking) return;
+    update.checking = true;
+    broadcast({ type: "update", update: updateState() });
+    try {
+        update.info = await checkForUpdate();
+        update.error = "";
+        if (update.info.available) log(`Version ${update.info.latest} is available`);
+    } catch (e) {
+        update.error = e.message;
+    }
+    update.checking = false;
+    broadcast({ type: "update", update: updateState() });
+}
+
+async function runUpdate() {
+    if (!update.info?.available || update.installing) return;
+    update.installing = { received: 0, total: update.info.asset?.size ?? 0 };
+    update.error = "";
+    broadcast({ type: "update", update: updateState() });
+    try {
+        await installUpdate(update.info, {
+            onProgress: p => {
+                update.installing = p;
+                broadcast({ type: "update", update: updateState() });
+            },
+        });
+        update.ready = true;
+        log(`Version ${update.info.latest} is ready. Restart to use it.`);
+    } catch (e) {
+        update.error = e.message;
+        log(`Update failed: ${e.message}`);
+    }
+    update.installing = null;
+    broadcast({ type: "update", update: updateState() });
+}
+
+function openPath(target) {
+    const [cmd, cmdArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", target]]
+        : process.platform === "darwin" ? ["open", [target]] : ["xdg-open", [target]];
+    spawn(cmd, cmdArgs, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => { }).unref();
+}
+
+async function shutdown(code = 0) {
+    for (const d of downloads.values()) d.controller.abort();
+    recorder.close();
+    await service.stop();
+    for (const ws of clients) ws.terminate();
+    http.closeAllConnections();
+    await new Promise(r => http.close(() => r()));
+    process.exit(code);
+}
+
+async function restart() {
+    const launcher = launcherPath();
+    if (!launcher) return;
+    log("Restarting");
+    for (const d of downloads.values()) d.controller.abort();
+    recorder.close();
+    await service.stop();
+    for (const ws of clients) ws.terminate();
+    http.closeAllConnections();
+    await new Promise(r => http.close(() => r()));
+    // The page reconnects to the new version by itself, so don't open another tab.
+    spawn("cmd", ["/c", "start", "", "/min", launcher, "--no-open"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    setTimeout(() => process.exit(0), 300);
+}
+
+function sendTo(ws, msg) {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+}
+
+async function handleCommand(ws, msg) {
+    switch (msg.cmd) {
+        case "save": {
+            const changes = msg.settings ?? {};
+            const next = { ...settings, ...changes };
+            if (!changes.deepgramKey) next.deepgramKey = msg.clearKey ? "" : settings.deepgramKey;
+            const oldPort = settings.port;
+            settings = { ...DEFAULTS, ...saveSettings(next) };
+            broadcast({ type: "settings", settings: publicSettings() });
+            if (Number(settings.port) !== Number(oldPort)) {
+                try { await service.listen(Number(settings.port)); } catch (e) { log(e.message); }
+            }
+            break;
+        }
+        case "start": await startCaptions(); break;
+        case "stop": await service.stopEngine(); break;
+        case "download": void startDownload(msg.id); break;
+        case "cancel": downloads.get(msg.id)?.controller.abort(); break;
+        case "remove":
+            if (service.engine && settings.engine === "local" && settings.model === msg.id) await service.stopEngine();
+            removeModel(msg.id);
+            broadcast({ type: "models", models: modelsState() });
+            break;
+        case "test-end": service.endTest(); break;
+        case "list-sessions":
+            sendTo(ws, { type: "sessions", sessions: recorder.store.list() });
+            break;
+        case "load-session": {
+            const live = recorder.current();
+            const meta = live?.id === msg.id ? live : recorder.store.list().find(s => s.id === msg.id);
+            if (meta) sendTo(ws, { type: "session-lines", id: msg.id, meta, lines: recorder.store.read(msg.id), focus: msg.focus ?? null });
+            break;
+        }
+        case "search":
+            sendTo(ws, { type: "search-results", query: msg.query, hits: recorder.store.search(msg.query) });
+            break;
+        case "open-session": {
+            const dir = msg.id ? recorder.store.dirFor(msg.id) : SESSIONS_DIR;
+            mkdirSync(dir, { recursive: true });
+            openPath(dir);
+            break;
+        }
+        case "open-data": openPath(DATA_DIR); break;
+        case "check-update": await checkUpdate(); break;
+        case "install-update": await runUpdate(); break;
+        case "restart": await restart(); break;
+        case "open-releases": openPath(update.info?.page ?? releasesPage()); break;
+    }
+}
+
+// Only this app's own page may connect. This stops other websites from talking
+// to it, including through DNS-rebinding tricks.
+const allowedHosts = new Set([`127.0.0.1:${guiPort}`, `localhost:${guiPort}`]);
+const allowedOrigins = new Set([...allowedHosts].map(h => `http://${h}`));
+
+const http = createServer((req, res) => {
+    if (!allowedHosts.has(req.headers.host ?? "")) {
+        res.writeHead(403).end();
+        return;
+    }
+    const path = (req.url ?? "/").split("?")[0];
+    if (req.method === "GET" && (path === "/" || path === "/index.html")) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(readFileSync(join(APP_DIR, "ui", "index.html")));
+    } else if (req.method === "GET" && path === "/health") {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ app: "vc-captions", version: VERSION }));
+    } else {
+        res.writeHead(404).end("Not found");
+    }
+});
+
+const wss = new WebSocketServer({
+    server: http,
+    path: "/ws",
+    verifyClient: ({ origin, req }) => allowedOrigins.has(origin) && allowedHosts.has(req.headers.host ?? ""),
+});
+
+wss.on("connection", ws => {
+    clients.add(ws);
+    const current = recorder.current();
+    sendTo(ws, {
+        type: "hello",
+        version: VERSION,
+        state: service.snapshot(),
+        discord: service.discord(),
+        settings: publicSettings(),
+        models: modelsState(),
+        session: current,
+        sessionLines: current ? recorder.store.read(current.id) : [],
+        sessions: recorder.store.list(),
+        update: updateState(),
+        log: recentLog,
+    });
+    ws.on("message", (data, isBinary) => {
+        if (isBinary) {
+            service.feedTest(Buffer.from(data));
+            return;
+        }
+        let msg;
+        try { msg = JSON.parse(data.toString()); } catch { return; }
+        handleCommand(ws, msg).catch(e => log(`Error: ${e.message}`));
+    });
+    ws.on("close", () => clients.delete(ws));
+});
+
+http.on("error", async e => {
+    if (e.code === "EADDRINUSE") {
+        // Probably already running: show the existing window instead.
+        try {
+            const res = await fetch(`${appUrl}health`);
+            if ((await res.json()).app === "vc-captions") {
+                console.log(`VoiceCaptions is already running at ${appUrl}`);
+                if (!args["no-open"]) openPath(appUrl);
+                process.exit(0);
+            }
+        } catch { /* something else owns the port */ }
+        console.error(`Port ${guiPort} is in use by another program. Start with --gui-port <number> to use a different one.`);
+    } else {
+        console.error(e.message);
+    }
+    process.exit(1);
+});
+
+http.listen(guiPort, "127.0.0.1", async () => {
+    console.log(`VoiceCaptions ${VERSION} is running at ${appUrl}`);
+    console.log("Keep this window open while you use captions. Close it to quit.");
+    if (migrated.length) log(`Moved ${migrated.join(", ")} to ${DATA_DIR}`);
+    const recovered = recorder.store.recover();
+    if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);
+    try { cleanOldVersions(); } catch (e) { log(`Couldn't remove old versions: ${e.message}`); }
+    if (!args["no-open"]) openPath(appUrl);
+    try {
+        await service.listen(Number(settings.port) || DEFAULTS.port);
+    } catch (e) {
+        log(e.message);
+    }
+    if (settings.autoStart && !startProblem()) await startCaptions();
+    if (settings.checkUpdates) {
+        void checkUpdate();
+        setInterval(() => void checkUpdate(), 6 * 60 * 60 * 1000).unref();
+    }
+});
+
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());

@@ -1,5 +1,5 @@
 node_modules/
-helper/models/
-helper/settings.json
-helper/transcripts/
+app/models/
+app/settings.json
+app/transcripts/
 *.log
