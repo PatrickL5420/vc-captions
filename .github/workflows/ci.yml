@@ -84,6 +84,20 @@ jobs:
             "Keep the black window open while you use captions. Close it to quit." \
             "More help: https://github.com/${{ github.repository }}" > "$out/README.txt"
 
+      - name: Check the packaged app starts with its own Node.js
+        run: |
+          out="$RUNNER_TEMP/VoiceCaptions-Helper"
+          (cd "$out" && ./node/node.exe -e 'require("sherpa-onnx-node"); console.log("speech engine loads")')
+          "$out/node/node.exe" "$out/app.mjs" --no-open --gui-port 7398 &
+          pid=$!
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:7398/health; then ok=1; break; fi
+            sleep 1
+          done
+          kill "$pid" || true
+          rm -f "$out/settings.json"
+          [ "${ok:-}" = 1 ] || { echo "packaged app didn't start"; exit 1; }
+
       - name: Upload Windows app
         uses: actions/upload-artifact@v7
         with:
