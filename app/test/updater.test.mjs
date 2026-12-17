@@ -184,3 +184,24 @@ test("replaces an old launcher, but not while it may still be running", () => {
     assert.equal(readFileSync(launcher, "utf8"), shipped);
     assert.equal(updater.refreshLauncher({ launcherRunning: true, spawnHelper: () => assert.fail("nothing to do") }), "current");
 });
+
+test("the launcher helper copies the file only after the old launcher exits", async () => {
+    const { spawn } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "vcc-launcher-"));
+    const source = join(dir, "new.cmd");
+    const target = join(dir, "VoiceCaptions.cmd");
+    const logFile = join(dir, "log.txt");
+    writeFileSync(source, "new");
+    writeFileSync(target, "old");
+    // Stands in for cmd.exe running the old launcher.
+    const launcher = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const helper = spawn(process.execPath, ["-e", updater.LAUNCHER_HELPER, String(launcher.pid), source, target, logFile], { stdio: "ignore" });
+    const helperExit = new Promise(r => helper.on("exit", r));
+    await new Promise(r => setTimeout(r, 2500));
+    assert.equal(readFileSync(target, "utf8"), "old", "not while the launcher runs");
+    launcher.kill();
+    assert.equal(await helperExit, 0);
+    assert.equal(readFileSync(target, "utf8"), "new");
+    assert.equal(existsSync(`${target}.tmp`), false);
+    assert.match(readFileSync(logFile, "utf8"), /waiting for the old launcher[\s\S]*updated the launcher/);
+});

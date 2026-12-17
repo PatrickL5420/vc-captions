@@ -87,22 +87,30 @@ export function refreshLauncher({ launcherRunning = false, spawnHelper = spawnLa
     return "updated";
 }
 
+/** The helper that copies the launcher once the old one exits; also used by the tests. */
+export const LAUNCHER_HELPER = `
+const fs = require("node:fs");
+const [pid, source, target, logFile] = process.argv.slice(1);
+const log = m => { try { fs.appendFileSync(logFile, new Date().toISOString() + "  launcher helper: " + m + "\\n"); } catch { } };
+const alive = () => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const started = Date.now();
+log("waiting for the old launcher (process " + pid + ") to close");
+const timer = setInterval(() => {
+    if (alive() && Date.now() - started < 7 * 24 * 3600e3) return;
+    clearInterval(timer);
+    try {
+        fs.copyFileSync(source, target + ".tmp");
+        fs.renameSync(target + ".tmp", target);
+        log("updated the launcher");
+    } catch (e) {
+        log("failed: " + e.message);
+    }
+}, 1000);
+`;
+
 function spawnLauncherCopy(pid, source, target) {
-    if (process.platform !== "win32") return;
-    const q = s => `'${String(s).replace(/'/g, "''")}'`;
-    const script = [
-        `$ErrorActionPreference = 'Stop'`,
-        `function Log($m) { try { Add-Content -LiteralPath ${q(LOG_FILE)} -Value "$(Get-Date -Format s)  launcher helper: $m" } catch { } }`,
-        `try {`,
-        `  $p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
-        `  if ($p -and $p.ProcessName -eq 'cmd') { Log "waiting for the old launcher (cmd ${Number(pid)}) to close"; $p.WaitForExit() }`,
-        `  else { Log "process ${Number(pid)} is $(if ($p) { $p.ProcessName } else { 'gone' }), not waiting" }`,
-        `  Copy-Item -LiteralPath ${q(source)} -Destination ${q(`${target}.tmp`)} -Force`,
-        `  Move-Item -LiteralPath ${q(`${target}.tmp`)} -Destination ${q(target)} -Force`,
-        `  Log "updated the launcher"`,
-        `} catch { Log "failed: $($_.Exception.Message)" }`,
-    ].join("\n");
-    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+    // Detached, or Windows ends it along with the app; the app's own Node runs it.
+    const child = spawn(process.execPath, ["-e", LAUNCHER_HELPER, String(pid), source, target, LOG_FILE], {
         detached: true,
         windowsHide: true,
         stdio: "ignore",
