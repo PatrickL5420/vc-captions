@@ -20,6 +20,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 
 import { downloadVerified, writeFileAtomic } from "./fsutil.mjs";
+import { LOG_FILE } from "./log.mjs";
 import { APP_DIR } from "./paths.mjs";
 import { untar } from "./untar.mjs";
 
@@ -90,10 +91,16 @@ function spawnLauncherCopy(pid, source, target) {
     if (process.platform !== "win32") return;
     const q = s => `'${String(s).replace(/'/g, "''")}'`;
     const script = [
-        `$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
-        `if ($p -and $p.ProcessName -eq 'cmd') { $p.WaitForExit() }`,
-        `Copy-Item -LiteralPath ${q(source)} -Destination ${q(`${target}.tmp`)} -Force`,
-        `Move-Item -LiteralPath ${q(`${target}.tmp`)} -Destination ${q(target)} -Force`,
+        `$ErrorActionPreference = 'Stop'`,
+        `function Log($m) { try { Add-Content -LiteralPath ${q(LOG_FILE)} -Value "$(Get-Date -Format s)  launcher helper: $m" } catch { } }`,
+        `try {`,
+        `  $p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
+        `  if ($p -and $p.ProcessName -eq 'cmd') { Log "waiting for the old launcher (cmd ${Number(pid)}) to close"; $p.WaitForExit() }`,
+        `  else { Log "process ${Number(pid)} is $(if ($p) { $p.ProcessName } else { 'gone' }), not waiting" }`,
+        `  Copy-Item -LiteralPath ${q(source)} -Destination ${q(`${target}.tmp`)} -Force`,
+        `  Move-Item -LiteralPath ${q(`${target}.tmp`)} -Destination ${q(target)} -Force`,
+        `  Log "updated the launcher"`,
+        `} catch { Log "failed: $($_.Exception.Message)" }`,
     ].join("\n");
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
         detached: true,

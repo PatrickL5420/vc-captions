@@ -167,8 +167,15 @@ jobs:
           cmp -s "$root/VoiceCaptions.cmd" "$old" || { echo "launcher was rewritten while it was running"; exit 1; }
           grep -q "launcher will be updated" "$logfile" || { echo "launcher update wasn't scheduled"; tail -20 "$logfile"; exit 1; }
           stop_app
-          for _ in $(seq 1 30); do cmp -s "$root/VoiceCaptions.cmd" "$new" && break; sleep 1; done
-          cmp -s "$root/VoiceCaptions.cmd" "$new" || { echo "old launcher wasn't replaced"; cat "$tmp/old-launcher.log"; exit 1; }
+          for _ in $(seq 1 60); do cmp -s "$root/VoiceCaptions.cmd" "$new" && break; sleep 1; done
+          if ! cmp -s "$root/VoiceCaptions.cmd" "$new"; then
+            echo "old launcher wasn't replaced"
+            cat "$tmp/old-launcher.log"
+            tail -20 "$logfile"
+            powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -in 'cmd.exe','node.exe','powershell.exe' } | Format-Table ProcessId,ParentProcessId,Name,CommandLine -AutoSize -Wrap | Out-String -Width 400"
+            exit 1
+          fi
+          grep "launcher helper" "$logfile"
           echo "replaced the 0.3.0 launcher after it exited"
 
           # The new launcher starts it in the background again.

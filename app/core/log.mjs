@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DATA_DIR } from "./paths.mjs";
 
 export const LOG_DIR = join(DATA_DIR, "logs");
-const LOG_FILE = join(LOG_DIR, "voicecaptions.log");
+export const LOG_FILE = join(LOG_DIR, "voicecaptions.log");
 const MAX_BYTES = 2 * 1024 * 1024;
 
 let checked = 0;
