@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      vencord_ref:
+        description: Vencord branch, tag or commit to build against
+        default: main
+  # Weekly run against the latest Vencord, to catch upstream changes that break the plugin.
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_COLOR: true
+  SHERPA_MODEL: sherpa-onnx-streaming-zipformer-en-2023-06-26
+
+jobs:
+  helper:
+    name: Helper tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: helper
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: helper/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache speech model
+        id: model-cache
+        uses: actions/cache@v6
+        with:
+          path: helper/models/${{ env.SHERPA_MODEL }}
+          key: sherpa-model-${{ env.SHERPA_MODEL }}
+          enableCrossOsArchive: true
+
+      - name: Download speech model
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: ./download-model.sh "$SHERPA_MODEL"
+
+      - name: Run tests
+        run: npm test
+
+  plugin:
+    name: Build plugin into Vencord
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: vc-captions
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Vendicated/Vencord
+          ref: ${{ inputs.vencord_ref || 'main' }}
+          path: vencord
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: vencord/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: vencord/pnpm-lock.yaml
+
+      - name: Install Vencord dependencies
+        working-directory: vencord
+        run: pnpm install --frozen-lockfile
+
+      - name: Add VoiceCaptions as a user plugin
+        run: |
+          mkdir -p vencord/src/userplugins
+          cp -r vc-captions/plugin/voiceCaptions vencord/src/userplugins/
+
+      - name: Type-check
+        working-directory: vencord
+        run: pnpm exec tsc --noEmit
+
+      - name: Build
+        working-directory: vencord
+        run: pnpm build
+
+      - name: Check the plugin made it into the build
+        working-directory: vencord/dist
+        run: |
+          grep -q 'name:"VoiceCaptions"' vencordDesktopRenderer.js || { echo "plugin missing from renderer bundle"; exit 1; }
+          grep -q 'VoiceCaptions:' vencordDesktopMain.js || { echo "native.ts missing from main bundle"; exit 1; }
+          echo "Vencord commit: $(git -C .. rev-parse HEAD)" > VOICECAPTIONS_BUILD.txt
+
+      - name: Upload Vencord build with VoiceCaptions
+        uses: actions/upload-artifact@v7
+        with:
+          name: vencord-with-voicecaptions
+          path: |
+            vencord/dist/*
+            !vencord/dist/*.map
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [helper, plugin]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vencord-with-voicecaptions
+          path: vencord-dist
+
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd vencord-dist && zip -qr "../vencord-with-voicecaptions-$TAG.zip" .)
+          git archive --format=zip --prefix=vc-captions-helper/ -o "vc-captions-helper-$TAG.zip" HEAD:helper
+          gh release create "$TAG" --title "$TAG" --generate-notes \
+            "vencord-with-voicecaptions-$TAG.zip" "vc-captions-helper-$TAG.zip"

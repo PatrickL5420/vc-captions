@@ -1,0 +1,100 @@
+// End-to-end tests for the helper: starts server.mjs, plays WAV files through
+// test-client.mjs, and checks the captions that come back.
+//
+//   npm test                 (sherpa test is skipped if the model isn't downloaded)
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { WebSocketServer } from "ws";
+
+const run = promisify(execFile);
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const modelDir = join(root, "models", "sherpa-onnx-streaming-zipformer-en-2023-06-26");
+const wavs = join(modelDir, "test_wavs");
+
+function startHelper(args, env = {}) {
+    const proc = spawn(process.execPath, ["server.mjs", "--quiet", ...args], { cwd: root, env: { ...process.env, ...env } });
+    let stderr = "";
+    const ready = new Promise((resolve, reject) => {
+        proc.stderr.on("data", d => {
+            stderr += d;
+            if (stderr.includes("listening on")) resolve();
+        });
+        proc.on("exit", code => reject(new Error(`helper exited (${code}):\n${stderr}`)));
+    });
+    return { proc, ready, logs: () => stderr };
+}
+
+async function client(port, files) {
+    const { stdout } = await run(process.execPath, ["test-client.mjs", ...files, "--port", String(port), "--fast"], { cwd: root, timeout: 120_000 });
+    return stdout.split("\n").filter(l => l.startsWith("FINAL"));
+}
+
+test("sherpa: two simultaneous speakers are transcribed and labeled", { skip: !existsSync(modelDir) && "model not downloaded (run ./download-model.sh)" }, async () => {
+    const helper = startHelper(["--engine", "sherpa", "--port", "7391"]);
+    try {
+        await helper.ready;
+        const finals = (await client(7391, [join(wavs, "0.wav"), join(wavs, "1.wav")])).join("\n").toLowerCase();
+        assert.match(finals, /speaker 1: after early nightfall the yellow lamps/);
+        assert.match(finals, /speaker 2: god as a direct consequence of the sin/);
+    } finally {
+        helper.proc.kill();
+    }
+});
+
+test("deepgram: audio, interim and final results flow through a mock server", async () => {
+    let bytes = 0;
+    let finalized = false;
+    const wss = new WebSocketServer({ port: 7392 });
+    wss.on("connection", (ws, req) => {
+        assert.equal(req.headers.authorization, "Token test-key");
+        assert.match(req.url, /encoding=linear16/);
+        assert.match(req.url, /sample_rate=16000/);
+        let n = 0;
+        ws.on("message", (data, isBinary) => {
+            if (!isBinary) {
+                if (JSON.parse(data).type === "Finalize") {
+                    finalized = true;
+                    ws.send(JSON.stringify({ type: "Results", is_final: true, channel: { alternatives: [{ transcript: "hello from mock" }] } }));
+                }
+                return;
+            }
+            bytes += data.length;
+            if (++n % 5 === 0) ws.send(JSON.stringify({ type: "Results", is_final: false, channel: { alternatives: [{ transcript: "hello" }] } }));
+        });
+    });
+
+    // Any 16 kHz mono WAV works; generate one if the model isn't downloaded.
+    const wav = existsSync(join(wavs, "0.wav")) ? join(wavs, "0.wav") : await toneWav();
+    const helper = startHelper(["--engine", "deepgram", "--port", "7393"], { DEEPGRAM_API_KEY: "test-key", DEEPGRAM_URL: "ws://127.0.0.1:7392" });
+    try {
+        await helper.ready;
+        const finals = await client(7393, [wav]);
+        assert.ok(finalized, "helper should send Finalize at utterance end");
+        assert.ok(bytes > 16000, `expected audio at the mock, got ${bytes} bytes`);
+        assert.deepEqual(finals, ["FINAL   Speaker 1: hello from mock"]);
+    } finally {
+        helper.proc.kill();
+        wss.close();
+    }
+});
+
+async function toneWav() {
+    const { writeFileSync, mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const samples = 16000 * 2;
+    const buf = Buffer.alloc(44 + samples * 2);
+    buf.write("RIFF", 0); buf.writeUInt32LE(36 + samples * 2, 4); buf.write("WAVE", 8);
+    buf.write("fmt ", 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+    buf.writeUInt32LE(16000, 24); buf.writeUInt32LE(32000, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+    buf.write("data", 36); buf.writeUInt32LE(samples * 2, 40);
+    for (let i = 0; i < samples; i++) buf.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * 440 * i / 16000)), 44 + i * 2);
+    const path = join(mkdtempSync(join(tmpdir(), "vcc-")), "tone.wav");
+    writeFileSync(path, buf);
+    return path;
+}
