@@ -129,7 +129,8 @@ jobs:
             case "$h" in *"\"version\":\"$1\""*) ;; *) echo "expected version $1"; cat "$logfile" || true; return 1 ;; esac
           }
           stop_app() {
-            powershell.exe -NoProfile -Command "Get-Process node -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '$(cygpath -w "$root")*' } | Stop-Process -Force"
+            # Only the app (app.mjs), not the launcher helper, which runs the same node.exe.
+            powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { \$_.ExecutablePath -like '$(cygpath -w "$root")*' -and \$_.CommandLine -like '*app.mjs*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force }"
             for _ in $(seq 1 30); do curl -sf http://127.0.0.1:7398/health >/dev/null || return 0; sleep 1; done
             echo "app didn't stop"; return 1
           }
