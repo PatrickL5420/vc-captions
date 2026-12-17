@@ -57,6 +57,11 @@ const speakers = files.map((path, i) => ({ userId: String(100000000000000000n + 
 const names = new Map(speakers.map(s => [s.userId, s.name]));
 
 const socket = connect({ host: "127.0.0.1", port: Number(args.port) });
+// Speakers still waiting for their final caption. Speech is decoded in the background,
+// so finals can come well after the last audio was sent (on a slow PC, or with --fast).
+const awaitingFinal = new Set(speakers.map(s => s.userId));
+let allFinal;
+const allFinalPromise = new Promise(r => { allFinal = r; });
 let pending = "";
 socket.on("data", data => {
     pending += data.toString();
@@ -64,7 +69,10 @@ socket.on("data", data => {
     while ((nl = pending.indexOf("\n")) !== -1) {
         const msg = JSON.parse(pending.slice(0, nl));
         pending = pending.slice(nl + 1);
-        if (msg.type === "caption") console.log(`${msg.final ? "FINAL  " : "interim"} ${names.get(msg.userId) ?? msg.userId}: ${msg.text}`);
+        if (msg.type === "caption") {
+            console.log(`${msg.final ? "FINAL  " : "interim"} ${names.get(msg.userId) ?? msg.userId}: ${msg.text}`);
+            if (msg.final && awaitingFinal.delete(msg.userId) && !awaitingFinal.size) allFinal();
+        }
         else console.log(msg);
     }
 });
@@ -88,6 +96,7 @@ socket.on("connect", async () => {
         }
         if (!args.fast) await new Promise(r => setTimeout(r, 100));
     }
-    // Give the engine time to send its last finals.
-    setTimeout(() => socket.end(), 3000 + Number(args.hold) * 1000);
+    // Wait for every speaker's final (at most 60 s), then for --hold.
+    await Promise.race([allFinalPromise, new Promise(r => setTimeout(r, 60_000))]);
+    setTimeout(() => socket.end(), 500 + Number(args.hold) * 1000);
 });
