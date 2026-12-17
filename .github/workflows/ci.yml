@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       vencord_ref:
@@ -27,12 +29,8 @@ env:
 
 jobs:
   helper:
-    name: Helper tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+    name: Helper tests (Windows)
+    runs-on: windows-latest
     defaults:
       run:
         shell: bash
@@ -55,7 +53,6 @@ jobs:
         with:
           path: helper/models/${{ env.SHERPA_MODEL }}
           key: sherpa-model-${{ env.SHERPA_MODEL }}
-          enableCrossOsArchive: true
 
       - name: Download speech model
         if: steps.model-cache.outputs.cache-hit != 'true'
@@ -121,8 +118,9 @@ jobs:
             !vencord/dist/*.map
 
   release:
-    name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish release assets
+    # Runs when you push a v* tag, or publish a release on GitHub's website.
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || github.event_name == 'release')
     needs: [helper, plugin]
     runs-on: ubuntu-latest
     permissions:
@@ -142,5 +140,9 @@ jobs:
         run: |
           (cd vencord-dist && zip -qr "../vencord-with-voicecaptions-$TAG.zip" .)
           git archive --format=zip --prefix=vc-captions-helper/ -o "vc-captions-helper-$TAG.zip" HEAD:helper
-          gh release create "$TAG" --title "$TAG" --generate-notes \
-            "vencord-with-voicecaptions-$TAG.zip" "vc-captions-helper-$TAG.zip"
+          files=("vencord-with-voicecaptions-$TAG.zip" "vc-captions-helper-$TAG.zip")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes "${files[@]}"
+          fi

@@ -112,9 +112,9 @@ Start the helper before joining a call. If the plugin can't reach the helper, a 
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **Helper tests** on Linux, Windows and macOS. Two fake speakers talking at once go through the local model, plus a mock Deepgram server.
+- **Helper tests** on Windows. Two fake speakers talking at once go through the local model, plus a mock Deepgram server.
 - **Plugin build:** clones the latest Vencord, adds the plugin, type-checks, builds, and uploads the build as an artifact. The weekly run catches Vencord changes that break the plugin. You can build against a specific Vencord version from the Actions tab ("Run workflow").
-- **Releases:** pushing a tag such as `v0.1.0` publishes a release with the prebuilt Vencord and a helper zip.
+- **Releases:** create a release on GitHub (Releases → Draft a new release, new tag such as `v0.1.0`, Publish). CI then attaches the prebuilt Vencord and a helper zip to it. Pushing a `v*` tag works too.
 
 Run the helper tests locally with `cd helper && ./download-model.sh && npm test`.
 
