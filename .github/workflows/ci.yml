@@ -73,7 +73,7 @@ jobs:
           mkdir -p "$out/node"
           cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json core engines ui "Start VoiceCaptions.cmd" "$out/"
           (cd "$out" && npm ci --omit=dev --no-audit --no-fund)
-          cp "$(node -p 'process.execPath.replace(/\\/g, "/")')" "$out/node/node.exe"
+          cp "$(dirname "$(command -v node)")/node.exe" "$out/node/node.exe"
           printf '%s\r\n' \
             "VoiceCaptions helper $(node -p 'require("./package.json").version')" \
             "" \
