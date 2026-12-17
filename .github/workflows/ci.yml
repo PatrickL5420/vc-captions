@@ -89,6 +89,8 @@ jobs:
           stage="$tmp/stage"
           mkdir -p "$stage/node" "$tmp/out"
           cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json assets core engines ui "$stage/"
+          # The launcher rides along so installs updated in the app can replace an older one.
+          mkdir -p "$stage/launcher" && cp ../installer/VoiceCaptions.cmd "$stage/launcher/"
           (cd "$stage" && npm ci --omit=dev --no-audit --no-fund)
           cp "$(dirname "$(command -v node)")/node.exe" "$stage/node/node.exe"
           (cd "$stage" && ./node/node.exe -e 'require("sherpa-onnx-node"); console.log("speech engine loads")')
@@ -152,6 +154,26 @@ jobs:
           [ "$(tr -d '\r\n ' < "$root/current.txt")" = "$VERSION" ] || { echo "current.txt wasn't rolled back"; exit 1; }
           [ "$(tr -d '\r\n ' < "$root/bad.txt")" = 9.9.9 ] || { echo "bad.txt doesn't name 9.9.9"; exit 1; }
           echo "rolled back from a broken update"
+
+          # An install updated in the app from 0.3.0 still has that version's launcher, which
+          # waits on the app. The app must leave it alone while it runs and replace it after.
+          stop_app
+          old="$GITHUB_WORKSPACE/installer/test/VoiceCaptions-0.3.0.cmd"
+          new="$root/versions/$VERSION/launcher/VoiceCaptions.cmd"
+          cp "$old" "$root/VoiceCaptions.cmd"
+          (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398" < /dev/null > "$tmp/old-launcher.log" 2>&1) &
+          health "$VERSION"
+          sleep 20
+          cmp -s "$root/VoiceCaptions.cmd" "$old" || { echo "launcher was rewritten while it was running"; exit 1; }
+          grep -q "launcher will be updated" "$logfile" || { echo "launcher update wasn't scheduled"; tail -20 "$logfile"; exit 1; }
+          stop_app
+          for _ in $(seq 1 30); do cmp -s "$root/VoiceCaptions.cmd" "$new" && break; sleep 1; done
+          cmp -s "$root/VoiceCaptions.cmd" "$new" || { echo "old launcher wasn't replaced"; cat "$tmp/old-launcher.log"; exit 1; }
+          echo "replaced the 0.3.0 launcher after it exited"
+
+          # The new launcher starts it in the background again.
+          (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398") < /dev/null
+          health "$VERSION"
           tail -20 "$logfile"
 
           # The uninstaller stops the running app and removes everything but the user's data.

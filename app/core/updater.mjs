@@ -13,6 +13,7 @@
 // An update unpacks the new version next to the old one, points current.txt at
 // it, and restarts. If the new version fails to start, the launcher goes back to
 // the one in good.txt. The previous version is kept for one update, then removed.
+import { spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -57,6 +58,52 @@ export function markGood() {
     if (readMarker("good.txt") !== VERSION) writeFileAtomic(join(root, "good.txt"), VERSION);
     if (readMarker("bad.txt") === VERSION) rmSync(join(root, "bad.txt"), { force: true });
 }
+/**
+ * Installs the launcher (VoiceCaptions.cmd) that came with this version, if the install
+ * folder has an older one. Updates made in the app replace the app files but not the
+ * launcher, which only Setup writes; this brings rollback and background start to copies
+ * that were updated from an earlier version.
+ *
+ * cmd.exe reads a batch file bit by bit while it runs, so the launcher must not be
+ * rewritten while it's still waiting on this app. launcherRunning says it may be (the
+ * app was started in the foreground, which only an old launcher does): then a hidden
+ * helper waits for the launcher (this process's parent) to exit and copies the file then.
+ *
+ * Returns "current", "updated", "scheduled", or null when there's nothing to do.
+ */
+export function refreshLauncher({ launcherRunning = false, spawnHelper = spawnLauncherCopy } = {}) {
+    const root = installRoot();
+    const source = join(APP_DIR, "launcher", "VoiceCaptions.cmd");
+    if (!root || !existsSync(source)) return null;
+    const target = join(root, "VoiceCaptions.cmd");
+    const wanted = readFileSync(source);
+    if (existsSync(target) && readFileSync(target).equals(wanted)) return "current";
+    if (launcherRunning) {
+        spawnHelper(process.ppid, source, target);
+        return "scheduled";
+    }
+    writeFileAtomic(target, wanted);
+    return "updated";
+}
+
+function spawnLauncherCopy(pid, source, target) {
+    if (process.platform !== "win32") return;
+    const q = s => `'${String(s).replace(/'/g, "''")}'`;
+    const script = [
+        `$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
+        `if ($p -and $p.ProcessName -eq 'cmd') { $p.WaitForExit() }`,
+        `Copy-Item -LiteralPath ${q(source)} -Destination ${q(`${target}.tmp`)} -Force`,
+        `Move-Item -LiteralPath ${q(`${target}.tmp`)} -Destination ${q(target)} -Force`,
+    ].join("\n");
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+        detached: true,
+        windowsHide: true,
+        stdio: "ignore",
+    });
+    child.on("error", () => { });
+    child.unref();
+}
+
 export const releasesPage = () => `https://github.com/${REPO}/releases`;
 
 /** Returns { current, latest, available, asset, page }. */

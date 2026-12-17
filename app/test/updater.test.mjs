@@ -165,3 +165,22 @@ test("doesn't offer a version that failed to start", async () => {
     assert.equal(readFileSync(join(root, "good.txt"), "utf8"), version);
     assert.ok(existsSync(join(root, "bad.txt")), "bad.txt names another version, so it stays");
 });
+
+test("replaces an old launcher, but not while it may still be running", () => {
+    const launcher = join(root, "VoiceCaptions.cmd");
+    const shipped = "@echo off\r\nrem new launcher\r\n";
+    mkdirSync(join(running, "launcher"), { recursive: true });
+    writeFileSync(join(running, "launcher", "VoiceCaptions.cmd"), shipped);
+    writeFileSync(launcher, "@echo off\r\nrem old launcher\r\n");
+
+    // Started by the old launcher, which waits on the app: hand off to a helper instead.
+    const calls = [];
+    assert.equal(updater.refreshLauncher({ launcherRunning: true, spawnHelper: (...a) => calls.push(a) }), "scheduled");
+    assert.deepEqual(calls, [[process.ppid, join(running, "launcher", "VoiceCaptions.cmd"), launcher]]);
+    assert.match(readFileSync(launcher, "utf8"), /old launcher/);
+
+    // Started in the background by the new launcher, which has exited: replace it now.
+    assert.equal(updater.refreshLauncher(), "updated");
+    assert.equal(readFileSync(launcher, "utf8"), shipped);
+    assert.equal(updater.refreshLauncher({ launcherRunning: true, spawnHelper: () => assert.fail("nothing to do") }), "current");
+});

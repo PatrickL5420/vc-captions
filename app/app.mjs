@@ -26,7 +26,7 @@ import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
-import { canSelfUpdate, checkForUpdate, cleanOldVersions, installUpdate, launcherPath, markGood, releasesPage, VERSION } from "./core/updater.mjs";
+import { canSelfUpdate, checkForUpdate, cleanOldVersions, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
 
 const { values: args } = parseArgs({
     options: {
@@ -450,7 +450,15 @@ http.listen(guiPort, "127.0.0.1", async () => {
         updateTray();
     }
     // Still up after 15 s: this version works, so the launcher can come back to it.
-    setTimeout(() => { try { markGood(); } catch (e) { log(`Couldn't record a working version: ${e.message}`); } }, 15_000).unref();
+    setTimeout(() => {
+        try { markGood(); } catch (e) { log(`Couldn't record a working version: ${e.message}`); }
+        try {
+            // Only the background mode comes from the new launcher, which has exited by now.
+            const done = refreshLauncher({ launcherRunning: !args.background });
+            if (done === "updated") log("Updated the launcher");
+            else if (done === "scheduled") log("The launcher will be updated when VoiceCaptions closes");
+        } catch (e) { log(`Couldn't update the launcher: ${e.message}`); }
+    }, 15_000).unref();
     if (migrated.length) log(`Moved ${migrated.join(", ")} to ${DATA_DIR}`);
     const recovered = recorder.store.recover();
     if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);

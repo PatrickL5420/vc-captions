@@ -67,6 +67,7 @@ Type: files; Name: "{app}\current.txt.tmp"
 Type: files; Name: "{app}\good.txt"
 Type: files; Name: "{app}\good.txt.tmp"
 Type: files; Name: "{app}\bad.txt"
+Type: files; Name: "{app}\VoiceCaptions.cmd.tmp"
 
 [Code]
 // Stops a running copy of VoiceCaptions from this folder, so its files can be replaced or removed.

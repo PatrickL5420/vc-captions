@@ -31,7 +31,7 @@ Start it again from the Start menu. VoiceCaptions runs in the background with an
 
 The app checks GitHub for a new version when it starts and every 6 hours (turn this off with **Check for updates**; click the version number to check now). When one is out, click **Update**, then **Restart to update**. Your settings and sessions are kept.
 
-Updates and model downloads are checked against a SHA-256 checksum before anything is unpacked, so a damaged download is thrown away. If a new version fails to start, VoiceCaptions goes back to the last version that worked and doesn't offer the broken one again.
+Updates and model downloads are checked against a SHA-256 checksum before anything is unpacked, so a damaged download is thrown away. If a new version fails to start, VoiceCaptions goes back to the last version that worked and doesn't offer the broken one again. Updates also bring a new Start-menu launcher when there is one; if the old launcher is still open, it's replaced once VoiceCaptions closes.
 
 ### The status dot
 
@@ -154,13 +154,13 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
 - `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
 - `app/test/`: tests (`npm test`).
-- `installer/`: the Inno Setup script and the launcher, which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). The icon is in `app/assets/`.
+- `installer/`: the Inno Setup script and the launcher (also shipped in each update, as `launcher/VoiceCaptions.cmd`), which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). The icon is in `app/assets/`.
 
 ### CI and releases
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **App:** runs the tests on Windows (two speakers at once through the local model, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, and uninstalls.
+- **App:** runs the tests on Windows (two speakers at once through the local model, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. The weekly run catches Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
 To release, raise the version and push to `main`:
