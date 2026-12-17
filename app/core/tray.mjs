@@ -1,0 +1,57 @@
+// Tray icon on Windows (notification area), drawn by a small PowerShell script so
+// the app needs no native modules. Right-click: Open, Captions on/off, Quit.
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+import { APP_DIR } from "./paths.mjs";
+
+/**
+ * Starts the tray icon. handlers: { open(), toggle(), quit() }.
+ * Returns { update({ captions, tip }), close(), exited }, or null where there's no tray.
+ * exited resolves with the exit code once the icon is gone.
+ */
+export function startTray(handlers, { log = () => { } } = {}) {
+    if (process.platform !== "win32") return null;
+    const iconPath = join(APP_DIR, "assets", "VoiceCaptions.ico");
+    const script = `$IconPath = '${iconPath.replace(/'/g, "''")}'\n${readFileSync(join(APP_DIR, "core", "tray.ps1"), "utf8")}`;
+    // -EncodedCommand isn't subject to the script execution policy, unlike a .ps1 file.
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const ps = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], {
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+    });
+    let alive = true;
+    let resolveExit;
+    const exited = new Promise(r => { resolveExit = r; });
+    ps.on("error", e => { alive = false; log(`Tray icon unavailable: ${e.message}`); resolveExit(-1); });
+    ps.on("exit", code => {
+        alive = false;
+        if (code) log(`Tray icon closed (${code})`);
+        resolveExit(code);
+    });
+    ps.stdin.on("error", () => { });
+    let errors = "";
+    ps.stderr.on("data", d => { errors += d; });
+    ps.stderr.on("end", () => { if (errors.trim()) log(`Tray icon: ${errors.trim().split("\n")[0]}`); });
+    createInterface({ input: ps.stdout }).on("line", line => {
+        const cmd = line.trim();
+        if (cmd === "open") handlers.open();
+        else if (cmd === "toggle") handlers.toggle();
+        else if (cmd === "quit") handlers.quit();
+    });
+    let last = "";
+    return {
+        exited,
+        update(state) {
+            const line = JSON.stringify(state);
+            if (!alive || line === last) return;
+            last = line;
+            ps.stdin.write(`${line}\n`);
+        },
+        close() {
+            if (alive) ps.stdin.end();
+        },
+    };
+}

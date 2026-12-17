@@ -1,6 +1,7 @@
 // Minimal streaming tar reader for model downloads and app updates.
 import { createWriteStream, mkdirSync } from "node:fs";
 import { dirname, join, normalize, sep } from "node:path";
+import { once } from "node:events";
 import { Writable } from "node:stream";
 
 /**
@@ -24,8 +25,25 @@ export function untar(targetDir, filter = () => true) {
         return s.subarray(0, end === -1 ? len : end).toString("utf8");
     };
 
+    // File errors (disk full, a locked file) fail the extraction instead of crashing the app.
     async function writeOut(out, chunk) {
-        if (!out.write(chunk)) await new Promise(r => out.once("drain", r));
+        if (out.failed) throw out.failed;
+        if (!out.write(chunk)) await once(out, "drain");
+    }
+
+    function endOut(out) {
+        return new Promise((resolve, reject) => {
+            if (out.failed) return reject(out.failed);
+            out.once?.("error", reject);
+            out.end(() => resolve());
+        });
+    }
+
+    function openOut(dest) {
+        mkdirSync(dirname(dest), { recursive: true });
+        const out = createWriteStream(dest);
+        out.on("error", e => { out.failed = e; });
+        return out;
     }
 
     return new Writable({
@@ -41,7 +59,7 @@ export function untar(targetDir, filter = () => true) {
                             file.remaining -= take;
                             buf = buf.subarray(take);
                             if (file.remaining > 0) break;
-                            if (file.out) await new Promise((res, rej) => file.out.end(err => err ? rej(err) : res()));
+                            if (file.out) await endOut(file.out);
                             if (file.capture) file.capture.done(Buffer.concat(file.capture.parts));
                         }
                         if (buf.length < file.pad) break;
@@ -77,14 +95,11 @@ export function untar(targetDir, filter = () => true) {
                     let out = null;
                     if (type === "0" || type === "\0") {
                         const dest = safePath(name);
-                        if (dest && filter(name)) {
-                            mkdirSync(dirname(dest), { recursive: true });
-                            out = createWriteStream(dest);
-                        }
+                        if (dest && filter(name)) out = openOut(dest);
                     }
                     file = { remaining: size, pad, out };
                     if (size === 0) {
-                        if (out) await new Promise(r => out.end(r));
+                        if (out) await endOut(out);
                         file.remaining = 0;
                     }
                 }

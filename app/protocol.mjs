@@ -4,7 +4,7 @@
 //   [uint32 BE length of (type + payload)] [uint8 type] [payload]
 //   type 1 (audio):   [uint64 BE user ID] [int16 LE mono PCM, 16 kHz]
 //   type 2 (control): UTF-8 JSON, one of
-//       { type: "name", userId, name }
+//       { type: "name", userId, name, avatar? }   avatar: a Discord CDN image URL
 //       { type: "utterance-end", userId }
 //       { type: "user-left", userId }
 //       { type: "voice", channel: { id, name, guildId, guildName } | null }   the call you're in

@@ -1,6 +1,7 @@
 // The updater, against a fake GitHub API and a fake install folder.
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -74,6 +75,7 @@ function makeTarGz(dir) {
 
 let server;
 let api;
+let checksum = createHash("sha256").update(readFileSync(tarball)).digest("hex");
 let updater;
 before(async () => {
     server = createServer((req, res) => {
@@ -85,9 +87,12 @@ before(async () => {
                 { tag_name: "app-v9.1.0", html_url: "https://example.invalid/r", assets: [
                     { name: "VoiceCaptions-Setup-9.1.0.exe", browser_download_url: `${api}/setup.exe`, size: 1 },
                     { name: "VoiceCaptions-update-v9.1.0.tar.gz", browser_download_url: `${api}/update.tar.gz`, size: readFileSync(tarball).length },
+                    { name: "VoiceCaptions-update-v9.1.0.tar.gz.sha256", browser_download_url: `${api}/update.tar.gz.sha256`, size: 100 },
                 ] },
                 { tag_name: "app-v9.0.0", assets: [] },
             ]));
+        } else if (req.url === "/update.tar.gz.sha256") {
+            res.end(`${checksum}  VoiceCaptions-update-v9.1.0.tar.gz\n`);
         } else if (req.url === "/update.tar.gz") {
             res.end(readFileSync(tarball));
         } else {
@@ -114,6 +119,21 @@ test("finds the newest app release and its update file", async () => {
     assert.equal(info.latest, "9.1.0");
     assert.equal(info.available, true);
     assert.equal(info.asset.url, `${api}/update.tar.gz`);
+    assert.equal(info.asset.sha256Url, `${api}/update.tar.gz.sha256`);
+});
+
+test("refuses an update whose checksum doesn't match", async () => {
+    const good = checksum;
+    checksum = "0".repeat(64);
+    try {
+        const info = await updater.checkForUpdate();
+        await assert.rejects(updater.installUpdate(info), /checksum|doesn't match|mismatch/i);
+        assert.equal(readFileSync(join(root, "current.txt"), "utf8"), version, "current.txt is unchanged");
+        assert.equal(existsSync(join(root, "versions", "9.1.0")), false);
+        assert.equal(existsSync(join(root, "versions", "9.1.0.partial")), false);
+    } finally {
+        checksum = good;
+    }
 });
 
 test("installs the update next to the running version and switches to it", async () => {
@@ -134,4 +154,14 @@ test("installs the update next to the running version and switches to it", async
 test("keeps the running and previous versions and removes older ones", () => {
     updater.cleanOldVersions();
     assert.deepEqual(readdirSync(join(root, "versions")).sort(), ["0.0.2", "9.1.0", version].sort());
+});
+
+test("doesn't offer a version that failed to start", async () => {
+    writeFileSync(join(root, "bad.txt"), "9.1.0");
+    const info = await updater.checkForUpdate();
+    assert.equal(info.failed, true);
+    assert.equal(info.available, false);
+    updater.markGood();
+    assert.equal(readFileSync(join(root, "good.txt"), "utf8"), version);
+    assert.ok(existsSync(join(root, "bad.txt")), "bad.txt names another version, so it stays");
 });

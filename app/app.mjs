@@ -3,29 +3,77 @@
 //
 //   --gui-port 7316   port for the app page
 //   --no-open         don't open the browser
+//   --detach          start in the background (with a tray icon on Windows), wait
+//                     until it's up, then exit. The installed launcher uses this.
+//                     Exit code 0: running; 1: it failed to start; 2: it can't start
+//                     for a reason that going back to an older version won't fix.
+//
+// Exit codes when running normally: 1 for a crash, 2 for "can't start here"
+// (e.g. the port belongs to another program).
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { WebSocketServer } from "ws";
 
-import { downloadModel, isInstalled, modelDir, MODELS, removeModel } from "./core/models.mjs";
+import { writeLogFile } from "./core/log.mjs";
+import { downloadModel, isInstalled, modelDir, MODELS, PUNCTUATION, removeModel } from "./core/models.mjs";
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
-import { canSelfUpdate, checkForUpdate, cleanOldVersions, installUpdate, launcherPath, releasesPage, VERSION } from "./core/updater.mjs";
+import { startTray } from "./core/tray.mjs";
+import { canSelfUpdate, checkForUpdate, cleanOldVersions, installUpdate, launcherPath, markGood, releasesPage, VERSION } from "./core/updater.mjs";
 
 const { values: args } = parseArgs({
     options: {
         "gui-port": { type: "string", default: "7316" },
         "no-open": { type: "boolean", default: false },
+        detach: { type: "boolean", default: false },
+        background: { type: "boolean", default: false },
     },
 });
 const guiPort = Number(args["gui-port"]);
 const appUrl = `http://127.0.0.1:${guiPort}/`;
+
+async function alreadyRunning() {
+    try {
+        const res = await fetch(`${appUrl}health`, { signal: AbortSignal.timeout(1500) });
+        return (await res.json()).app === "vc-captions";
+    } catch {
+        return false;
+    }
+}
+
+if (args.detach && !args.background) await runDetached();
+
+/** Starts the app as a hidden background process and reports whether it came up. */
+async function runDetached() {
+    if (await alreadyRunning()) {
+        if (!args["no-open"]) openPath(appUrl);
+        process.exit(0);
+    }
+    const rest = process.argv.slice(2).filter(a => a !== "--detach");
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--background", ...rest], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+    });
+    let exitCode = null;
+    child.on("exit", code => { exitCode = code ?? 1; });
+    child.unref();
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+        if (exitCode !== null) process.exit(exitCode === 2 ? 2 : 1);
+        if (await alreadyRunning()) process.exit(0);
+        await new Promise(r => setTimeout(r, 300));
+    }
+    child.kill();
+    process.exit(1);
+}
 
 const migrated = migrateOldData();
 let settings = loadSettings();
@@ -48,8 +96,24 @@ function log(message) {
     const line = `${new Date().toLocaleTimeString()}  ${message}`;
     recentLog.push(line);
     if (recentLog.length > 300) recentLog.shift();
-    console.log(line);
+    if (!args.background) console.log(line);
+    writeLogFile(message);
     broadcast({ type: "log", line });
+}
+
+process.on("uncaughtException", e => {
+    log(`Crashed: ${e.stack ?? e.message}`);
+    process.exit(1);
+});
+
+let tray = null;
+function updateTray() {
+    if (!tray) return;
+    const s = service.state;
+    const d = service.discord();
+    const captions = { running: "Captions on", starting: "Starting captions", error: "Captions stopped", stopped: "Captions off" }[s] ?? s;
+    const where = !d.connected ? "Discord not open" : d.channel ? d.channel.name : "Not in a call";
+    tray.update({ captions: s === "running", tip: `VoiceCaptions: ${captions} · ${where}` });
 }
 
 function publicSettings() {
@@ -57,15 +121,17 @@ function publicSettings() {
     return { ...rest, hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "" };
 }
 
+/** Speech models first, then the punctuation model (kind tells them apart). */
 function modelsState() {
-    return MODELS.map(m => {
+    return [...MODELS, PUNCTUATION].map(m => {
         const d = downloads.get(m.id);
         return {
             id: m.id,
+            kind: m === PUNCTUATION ? "punctuation" : "speech",
             name: m.name,
             downloadMB: m.downloadMB,
             installed: isInstalled(m.id),
-            download: d ? { received: d.received, total: d.total, error: d.error ?? "" } : null,
+            download: d ? { received: d.received, total: d.total, unpacking: !!d.unpacking, error: d.error ?? "" } : null,
         };
     });
 }
@@ -76,8 +142,8 @@ function updateState() {
 }
 
 service.on("log", log);
-service.on("state", state => broadcast({ type: "state", state }));
-service.on("discord", d => broadcast({ type: "discord", discord: d }));
+service.on("state", state => { broadcast({ type: "state", state }); updateTray(); });
+service.on("discord", d => { broadcast({ type: "discord", discord: d }); updateTray(); });
 service.on("caption", c => broadcast({ type: "caption", ...c }));
 service.on("level", l => broadcast({ type: "level", ...l }));
 service.on("speaker-left", s => broadcast({ type: "speaker-left", ...s }));
@@ -111,10 +177,22 @@ async function startCaptions() {
             deepgramKey: settings.deepgramKey,
             language: settings.language,
             modelDir: modelDir(settings.model),
+            punctuationDir: punctuationDir(),
         });
     } catch (e) {
         log(`Couldn't start captions: ${e.message}`);
     }
+}
+
+function punctuationDir() {
+    return settings.punctuation && isInstalled(PUNCTUATION.id) ? modelDir(PUNCTUATION.id) : null;
+}
+
+/** Applies the punctuation setting: downloads the model if needed, and switches it on or off live. */
+function applyPunctuation() {
+    if (settings.engine !== "local") return;
+    if (settings.punctuation && !isInstalled(PUNCTUATION.id) && MODELS.some(m => isInstalled(m.id))) void startDownload(PUNCTUATION.id);
+    service.engine?.setPunctuation?.(punctuationDir());
 }
 
 async function startDownload(id) {
@@ -129,13 +207,19 @@ async function startDownload(id) {
             onProgress: p => {
                 entry.received = p.received;
                 entry.total = p.total;
+                entry.unpacking = !!p.unpacking;
                 broadcast({ type: "models", models: modelsState() });
             },
         });
         downloads.delete(id);
-        log(`Downloaded model: ${MODELS.find(m => m.id === id).name}`);
-        if (!isInstalled(settings.model)) settings = { ...DEFAULTS, ...saveSettings({ ...settings, model: id }) };
-        broadcast({ type: "settings", settings: publicSettings() });
+        if (id === PUNCTUATION.id) {
+            log("Downloaded the punctuation model");
+        } else {
+            log(`Downloaded model: ${MODELS.find(m => m.id === id).name}`);
+            if (!isInstalled(settings.model)) settings = { ...DEFAULTS, ...saveSettings({ ...settings, model: id }) };
+            broadcast({ type: "settings", settings: publicSettings() });
+        }
+        applyPunctuation();
     } catch (e) {
         if (controller.signal.aborted) downloads.delete(id);
         else {
@@ -190,6 +274,7 @@ function openPath(target) {
 }
 
 async function shutdown(code = 0) {
+    tray?.close();
     for (const d of downloads.values()) d.controller.abort();
     recorder.close();
     await service.stop();
@@ -203,6 +288,7 @@ async function restart() {
     const launcher = launcherPath();
     if (!launcher) return;
     log("Restarting");
+    tray?.close();
     for (const d of downloads.values()) d.controller.abort();
     recorder.close();
     await service.stop();
@@ -225,8 +311,10 @@ async function handleCommand(ws, msg) {
             const next = { ...settings, ...changes };
             if (!changes.deepgramKey) next.deepgramKey = msg.clearKey ? "" : settings.deepgramKey;
             const oldPort = settings.port;
+            const oldPunctuation = settings.punctuation;
             settings = { ...DEFAULTS, ...saveSettings(next) };
             broadcast({ type: "settings", settings: publicSettings() });
+            if (settings.punctuation !== oldPunctuation || "engine" in changes) applyPunctuation();
             if (Number(settings.port) !== Number(oldPort)) {
                 try { await service.listen(Number(settings.port)); } catch (e) { log(e.message); }
             }
@@ -243,7 +331,7 @@ async function handleCommand(ws, msg) {
             break;
         case "test-end": service.endTest(); break;
         case "list-sessions":
-            sendTo(ws, { type: "sessions", sessions: recorder.store.list() });
+            sendTo(ws, { type: "sessions", sessions: recorder.store.list({ refresh: true }) });
             break;
         case "load-session": {
             const live = recorder.current();
@@ -251,9 +339,11 @@ async function handleCommand(ws, msg) {
             if (meta) sendTo(ws, { type: "session-lines", id: msg.id, meta, lines: recorder.store.read(msg.id), focus: msg.focus ?? null });
             break;
         }
-        case "search":
-            sendTo(ws, { type: "search-results", query: msg.query, hits: recorder.store.search(msg.query) });
+        case "search": {
+            const hits = await recorder.store.search(msg.query);
+            if (hits) sendTo(ws, { type: "search-results", query: msg.query, hits });
             break;
+        }
         case "open-session": {
             const dir = msg.id ? recorder.store.dirFor(msg.id) : SESSIONS_DIR;
             mkdirSync(dir, { recursive: true });
@@ -282,6 +372,9 @@ const http = createServer((req, res) => {
     if (req.method === "GET" && (path === "/" || path === "/index.html")) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(readFileSync(join(APP_DIR, "ui", "index.html")));
+    } else if (req.method === "GET" && path === "/favicon.ico") {
+        res.writeHead(200, { "Content-Type": "image/x-icon", "Cache-Control": "max-age=86400" });
+        res.end(readFileSync(join(APP_DIR, "assets", "VoiceCaptions.ico")));
     } else if (req.method === "GET" && path === "/health") {
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ app: "vc-captions", version: VERSION }));
     } else {
@@ -334,16 +427,30 @@ http.on("error", async e => {
                 process.exit(0);
             }
         } catch { /* something else owns the port */ }
-        console.error(`Port ${guiPort} is in use by another program. Start with --gui-port <number> to use a different one.`);
-    } else {
-        console.error(e.message);
+        const message = `Port ${guiPort} is in use by another program. Start with --gui-port <number> to use a different one.`;
+        console.error(message);
+        writeLogFile(message);
+        process.exit(2);
     }
+    console.error(e.message);
+    writeLogFile(e.message);
     process.exit(1);
 });
 
 http.listen(guiPort, "127.0.0.1", async () => {
     console.log(`VoiceCaptions ${VERSION} is running at ${appUrl}`);
-    console.log("Keep this window open while you use captions. Close it to quit.");
+    if (!args.background) console.log("Keep this window open while you use captions. Close it to quit.");
+    writeLogFile(`VoiceCaptions ${VERSION} started at ${appUrl}`);
+    if (args.background) {
+        tray = startTray({
+            open: () => openPath(appUrl),
+            toggle: () => void (service.engine ? service.stopEngine() : startCaptions()),
+            quit: () => void shutdown(),
+        }, { log });
+        updateTray();
+    }
+    // Still up after 15 s: this version works, so the launcher can come back to it.
+    setTimeout(() => { try { markGood(); } catch (e) { log(`Couldn't record a working version: ${e.message}`); } }, 15_000).unref();
     if (migrated.length) log(`Moved ${migrated.join(", ")} to ${DATA_DIR}`);
     const recovered = recorder.store.recover();
     if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);
@@ -354,6 +461,7 @@ http.listen(guiPort, "127.0.0.1", async () => {
     } catch (e) {
         log(e.message);
     }
+    applyPunctuation(); // fetches the punctuation model if it is on but missing
     if (settings.autoStart && !startProblem()) await startCaptions();
     if (settings.checkUpdates) {
         void checkUpdate();

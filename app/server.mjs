@@ -13,6 +13,7 @@
 //   --language en                DEEPGRAM_LANGUAGE     ("multi" for mixed languages)
 //   --model <folder>             SHERPA_MODEL_DIR      default: the standard English model in ./models
 //   --threads 2                  SHERPA_THREADS
+//   --punctuation <folder>       SHERPA_PUNCTUATION_DIR  punctuation model (see download-model.sh)
 import { appendFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
@@ -29,6 +30,7 @@ const { values: args } = parseArgs({
         language: { type: "string" },
         model: { type: "string" },
         threads: { type: "string" },
+        punctuation: { type: "string" },
         quiet: { type: "boolean", default: false },
     },
 });
@@ -55,6 +57,7 @@ try {
         language: args.language ?? env.DEEPGRAM_LANGUAGE ?? "en",
         modelDir: args.model ?? env.SHERPA_MODEL_DIR ?? modelDir("standard"),
         threads: Number(args.threads ?? env.SHERPA_THREADS ?? 2),
+        punctuationDir: args.punctuation ?? env.SHERPA_PUNCTUATION_DIR ?? null,
         port: Number(args.port ?? env.CAPTIONS_PORT ?? 7317),
     });
 } catch (e) {

@@ -30,6 +30,12 @@ function levelOf(pcm) {
     return Math.max(0, Math.min(1, (db + 60) / 60)); // -60 dBFS..0 dBFS -> 0..1
 }
 
+/** Only Discord's own image servers: the app page shows these as avatars. */
+function discordImage(url) {
+    if (typeof url !== "string" || url.length > 300) return null;
+    return /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\/[\w\-./?=&%]+$/.test(url) ? url : null;
+}
+
 export class CaptionService extends EventEmitter {
     constructor() {
         super();
@@ -40,6 +46,7 @@ export class CaptionService extends EventEmitter {
         this.port = 0;
         this.plugins = new Map(); // socket -> { channel, sessions }
         this.names = new Map([[TEST_SPEAKER, "Microphone test"]]);
+        this.avatars = new Map();
         this.testSession = null;
     }
 
@@ -99,12 +106,16 @@ export class CaptionService extends EventEmitter {
     async startEngine(config) {
         if (this.engine) await this.stopEngine();
         this.setState("starting");
-        // Let "starting" reach listeners before a model load blocks the thread.
-        await new Promise(r => setTimeout(r, 50));
         try {
-            this.engine = config.engine === "deepgram"
+            const engine = config.engine === "deepgram"
                 ? createDeepgramEngine({ apiKey: config.deepgramKey, model: config.deepgramModel ?? "nova-3", language: config.language || "en", log: m => this.log(m) })
-                : createSherpaEngine({ modelDir: config.modelDir, threads: config.threads ?? 2, log: m => this.log(m) });
+                : await createSherpaEngine({ modelDir: config.modelDir, threads: config.threads ?? 2, punctuationDir: config.punctuationDir ?? null, log: m => this.log(m) });
+            // Stopped (or restarted) while the model was loading.
+            if (this.state !== "starting" || this.engine) {
+                engine.close();
+                return;
+            }
+            this.engine = engine;
             this.setState("running");
             this.log(`captions on: ${this.engine.name}`);
         } catch (e) {
@@ -129,8 +140,10 @@ export class CaptionService extends EventEmitter {
         this.setState("stopped");
     }
 
-    /** Listen and turn captions on (used by the command-line version). */
-    /** Engine first, so audio that arrives as soon as the port opens isn't dropped. */
+    /**
+     * Listen and turn captions on (used by the command-line version). Engine first,
+     * so audio that arrives as soon as the port opens isn't dropped.
+     */
     async start(config) {
         await this.startEngine(config);
         await this.listen(config.port ?? 7317);
@@ -141,13 +154,17 @@ export class CaptionService extends EventEmitter {
         await this.closeListener();
     }
 
+    avatarOf(userId) {
+        return this.avatars.get(userId) ?? null;
+    }
+
     nameOf(userId) {
         return this.names.get(userId) ?? `User ${userId.slice(-4)}`;
     }
 
     makeSession(userId) {
         return this.engine.createSession(userId, ({ text, final }) => {
-            this.emit("caption", { userId, name: this.nameOf(userId), text, final, at: Date.now() });
+            this.emit("caption", { userId, name: this.nameOf(userId), avatar: this.avatarOf(userId), text, final, at: Date.now() });
         });
     }
 
@@ -186,13 +203,17 @@ export class CaptionService extends EventEmitter {
                 if (!this.engine || payload.length < 10) return;
                 const userId = payload.readBigUInt64BE(0).toString();
                 const pcm = payload.subarray(8);
-                this.emit("level", { userId, name: this.nameOf(userId), level: levelOf(pcm) });
+                this.emit("level", { userId, name: this.nameOf(userId), avatar: this.avatarOf(userId), level: levelOf(pcm) });
                 session(userId).write(pcm);
             } else if (type === FRAME_JSON) {
                 let msg;
                 try { msg = JSON.parse(payload.toString("utf8")); } catch { return; }
                 const userId = String(msg.userId ?? "");
-                if (msg.type === "name" && userId) this.names.set(userId, String(msg.name));
+                if (msg.type === "name" && userId) {
+                    this.names.set(userId, String(msg.name));
+                    const avatar = discordImage(msg.avatar);
+                    if (avatar) this.avatars.set(userId, avatar);
+                }
                 else if (msg.type === "utterance-end" && userId) plugin.sessions.get(userId)?.endUtterance();
                 else if (msg.type === "user-left" && userId) closeSession(userId);
                 else if (msg.type === "voice") {

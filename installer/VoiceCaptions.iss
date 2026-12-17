@@ -6,7 +6,8 @@
 ;     VoiceCaptions.cmd     launcher
 ;     current.txt           the version to run
 ;     versions\<version>\   app files with Node.js bundled
-; The app updates itself by adding a new folder under versions\.
+; The app updates itself by adding a new folder under versions\, and the launcher
+; goes back to the version in good.txt if a new one fails to start.
 ; Settings and sessions live in %APPDATA%\VoiceCaptions and are kept on uninstall.
 
 #ifndef AppVersion
@@ -34,7 +35,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
 OutputBaseFilename=VoiceCaptions-Setup-{#AppVersion}
-SetupIconFile=VoiceCaptions.ico
+SetupIconFile=..\app\assets\VoiceCaptions.ico
 UninstallDisplayIcon={app}\VoiceCaptions.ico
 UninstallDisplayName=VoiceCaptions
 Compression=lzma2/max
@@ -50,7 +51,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "VoiceCaptions.cmd"; DestDir: "{app}"; Flags: ignoreversion
-Source: "VoiceCaptions.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\app\assets\VoiceCaptions.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\VoiceCaptions"; Filename: "{app}\VoiceCaptions.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceCaptions.ico"; Flags: runminimized
@@ -63,6 +64,9 @@ Filename: "{app}\VoiceCaptions.cmd"; WorkingDir: "{app}"; Description: "Start Vo
 Type: filesandordirs; Name: "{app}\versions"
 Type: files; Name: "{app}\current.txt"
 Type: files; Name: "{app}\current.txt.tmp"
+Type: files; Name: "{app}\good.txt"
+Type: files; Name: "{app}\good.txt.tmp"
+Type: files; Name: "{app}\bad.txt"
 
 [Code]
 // Stops a running copy of VoiceCaptions from this folder, so its files can be replaced or removed.
@@ -85,7 +89,11 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     SaveStringToFile(ExpandConstant('{app}\current.txt'), '{#AppVersion}', False);
+    // A fresh install of this version is no longer "bad", even if an update to it failed.
+    DeleteFile(ExpandConstant('{app}\bad.txt'));
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

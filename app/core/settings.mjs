@@ -15,6 +15,7 @@ export const DEFAULTS = {
     saveSessions: true,
     autoStart: true,
     checkUpdates: true,
+    punctuation: true, // local models: add punctuation and capitals (small extra download)
 };
 
 export function loadSettings() {

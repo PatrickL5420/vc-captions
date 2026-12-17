@@ -15,6 +15,7 @@
 // crash are closed on the next start.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { Worker } from "node:worker_threads";
 
 import { writeFileAtomic } from "./fsutil.mjs";
 
@@ -44,6 +45,8 @@ export class SessionStore {
     constructor(root) {
         this.root = root;
         mkdirSync(root, { recursive: true });
+        this.cache = null; // id -> meta, read from disk once
+        this.searchWorker = null;
     }
 
     idFor(dir) {
@@ -78,16 +81,18 @@ export class SessionStore {
         };
         writeJsonAtomic(join(dir, "session.json"), meta);
         writeFileSync(join(dir, "transcript.txt"), `${meta.title}\nStarted ${d.toLocaleString()}\n\n`);
+        this.cache?.set(meta.id, meta);
         return { dir, meta, dirty: false };
     }
 
-    addLine(session, { at, userId, name, text }) {
+    addLine(session, { at, userId, name, text, avatar }) {
         const { dir, meta } = session;
         appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify({ t: at, userId, name, text }) + "\n");
         const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         appendFileSync(join(dir, "transcript.txt"), `[${time}] ${name}: ${text}\n`);
         meta.lines++;
         meta.participants[userId] = name;
+        if (avatar) (meta.avatars ??= {})[userId] = avatar;
         meta.lastLine = at;
         session.dirty = true;
     }
@@ -96,6 +101,7 @@ export class SessionStore {
     flush(session) {
         if (!session.dirty) return;
         writeJsonAtomic(join(session.dir, "session.json"), session.meta);
+        this.cache?.set(session.meta.id, session.meta);
         session.dirty = false;
     }
 
@@ -106,8 +112,13 @@ export class SessionStore {
         appendFileSync(join(session.dir, "transcript.txt"), `\nEnded ${new Date(at).toLocaleString()}\n`);
     }
 
-    /** All sessions, newest first. */
-    list() {
+    /** All sessions, newest first. Read from disk the first time (or with refresh). */
+    list({ refresh = false } = {}) {
+        if (!this.cache || refresh) this.cache = new Map(this.scan().map(m => [m.id, m]));
+        return [...this.cache.values()].map(m => ({ ...m })).sort((a, b) => b.start - a.start);
+    }
+
+    scan() {
         const out = [];
         const walk = (dir, depth) => {
             let entries;
@@ -123,7 +134,7 @@ export class SessionStore {
             }
         };
         walk(this.root, 0);
-        return out.sort((a, b) => b.start - a.start);
+        return out;
     }
 
     readMeta(dir) {
@@ -148,20 +159,25 @@ export class SessionStore {
         return lines;
     }
 
-    /** Text search across every session. */
+    /**
+     * Text search across every session, in a worker thread. A new search stops the
+     * one still running. Resolves to hits, newest session first.
+     */
     search(query, { limit = 300 } = {}) {
-        const q = String(query ?? "").trim().toLowerCase();
-        if (!q) return [];
-        const hits = [];
-        for (const meta of this.list()) {
-            for (const line of this.read(meta.id)) {
-                if (line.text.toLowerCase().includes(q) || line.name.toLowerCase().includes(q)) {
-                    hits.push({ session: meta.id, title: meta.title, start: meta.start, ...line });
-                    if (hits.length >= limit) return hits;
-                }
-            }
-        }
-        return hits;
+        const q = String(query ?? "").trim();
+        if (!q) return Promise.resolve([]);
+        this.searchWorker?.terminate();
+        const sessions = this.list().map(m => ({ id: m.id, title: m.title, start: m.start }));
+        const worker = new Worker(new URL("./search-worker.mjs", import.meta.url), { workerData: { root: this.root, sessions, query: q, limit } });
+        this.searchWorker = worker;
+        return new Promise((resolve, reject) => {
+            worker.once("message", hits => resolve(hits));
+            worker.once("error", reject);
+            worker.once("exit", () => {
+                if (this.searchWorker === worker) this.searchWorker = null;
+                resolve(null); // stopped by a newer search
+            });
+        });
     }
 
     /** Closes sessions a crash left open, using their last line as the end time. */
@@ -176,6 +192,7 @@ export class SessionStore {
             meta.end = lines.at(-1)?.t ?? meta.start;
             meta.recovered = true;
             writeJsonAtomic(join(dir, "session.json"), meta);
+            this.cache.set(meta.id, meta);
             fixed++;
         }
         return fixed;

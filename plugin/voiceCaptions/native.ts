@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { type IpcMainInvokeEvent, shell } from "electron";
+import { spawn } from "child_process";
+import type { IpcMainInvokeEvent } from "electron";
 import { existsSync } from "fs";
 import { createConnection, Socket } from "net";
 import { join } from "path";
@@ -95,9 +96,26 @@ function launcherCandidates(customPath: string) {
     return list.filter((p): p is string => !!p);
 }
 
-/** Starts the VoiceCaptions app as if you double-clicked it. Returns an error message, or "" on success. */
-export async function launchApp(_: IpcMainInvokeEvent, customPath: string) {
+/**
+ * Starts the VoiceCaptions app in the background (it shows a tray icon, not a window or
+ * a browser tab). Returns an error message, or "" on success.
+ */
+export function launchApp(_: IpcMainInvokeEvent, customPath: string) {
     const launcher = launcherCandidates(customPath).find(p => existsSync(p));
     if (!launcher) return "VoiceCaptions isn't installed. Install it, or set its path in the plugin settings.";
-    return shell.openPath(launcher);
+    try {
+        // The launcher's console opens minimized and closes once the app is up.
+        // /s keeps cmd's quote handling predictable for paths with spaces.
+        const child = spawn("cmd.exe", ["/d", "/s", "/c", `"start "" /min "${launcher}" --no-open"`], {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+        });
+        child.on("error", () => { });
+        child.unref();
+        return "";
+    } catch (e) {
+        return `Couldn't start VoiceCaptions: ${e instanceof Error ? e.message : e}`;
+    }
 }

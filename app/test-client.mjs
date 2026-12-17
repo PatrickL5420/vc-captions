@@ -78,7 +78,7 @@ socket.on("connect", async () => {
         const channel = { id: "200000000000000001", name: args.channel, guildId: args.server ? "300000000000000001" : null, guildName: args.server ?? null };
         socket.write(encodeControl({ type: "voice", channel }));
     }
-    for (const s of speakers) socket.write(encodeControl({ type: "name", userId: s.userId, name: s.name }));
+    for (const [i, s] of speakers.entries()) socket.write(encodeControl({ type: "name", userId: s.userId, name: s.name, avatar: `https://cdn.discordapp.com/embed/avatars/${i % 6}.png` }));
     const chunk = SAMPLE_RATE / 10; // 100 ms, same as the plugin
     const longest = Math.max(...speakers.map(s => s.pcm.length));
     for (let off = 0; off < longest; off += chunk) {

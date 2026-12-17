@@ -1,5 +1,8 @@
 // File helpers that hold up on Windows.
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createWriteStream, renameSync, rmSync, writeFileSync } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 /**
  * Writes a file so readers see the old or the new contents, never half of one.
@@ -22,5 +25,29 @@ export function writeFileAtomic(file, text) {
             }
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (attempt + 1));
         }
+    }
+}
+
+/**
+ * Saves a fetch() response to a file while hashing it, and fails (deleting the file)
+ * if its SHA-256 isn't the expected one. Nothing is unpacked from a download before
+ * it has been checked, so a damaged or tampered file never gets near the disk's real
+ * install folders, and the error says what went wrong instead of a decoder's complaint.
+ */
+export async function downloadVerified(res, file, expected, { what = "download", onData, signal } = {}) {
+    const hash = createHash("sha256");
+    const source = Readable.fromWeb(res.body);
+    source.on("data", c => {
+        hash.update(c);
+        onData?.(c.length);
+    });
+    try {
+        await pipeline(source, createWriteStream(file), { signal });
+        if (hash.digest("hex") !== String(expected).toLowerCase()) {
+            throw new Error(`The ${what} is damaged (checksum mismatch). Try again.`);
+        }
+    } catch (e) {
+        rmSync(file, { force: true });
+        throw e;
     }
 }

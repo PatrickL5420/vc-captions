@@ -33,7 +33,7 @@ test("each call gets its own dated folder with readable files", () => {
     assert.equal(again.meta.id, `${s.meta.id} (2)`);
 });
 
-test("lists newest first, reads lines back and searches every session", () => {
+test("lists newest first, reads lines back and searches every session", async () => {
     const store = fresh();
     const a = store.create({ channel: { name: "Old" }, start });
     store.addLine(a, { at: start, userId: "1", name: "Mira", text: "the build is green" });
@@ -45,10 +45,15 @@ test("lists newest first, reads lines back and searches every session", () => {
     assert.deepEqual(store.list().map(m => m.title), ["New", "Old"]);
     assert.equal(store.read(a.meta.id)[0].text, "the build is green");
 
-    const hits = store.search("GREEN");
+    const hits = await store.search("GREEN");
     assert.deepEqual(hits.map(h => h.title), ["New", "Old"]);
-    assert.equal(store.search("sam").length, 1, "matches speaker names too");
-    assert.deepEqual(store.search("   "), []);
+    assert.equal((await store.search("sam")).length, 1, "matches speaker names too");
+    assert.deepEqual(await store.search("   "), []);
+
+    // A newer search stops an older one that is still running.
+    const [older, newer] = await Promise.all([store.search("green"), store.search("build")]);
+    assert.ok(older === null || older.length === 2);
+    assert.equal(newer.length, 1);
 });
 
 test("refuses ids that point outside the sessions folder", () => {

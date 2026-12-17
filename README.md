@@ -5,7 +5,7 @@ Live captions for each person in a Discord voice call, labeled by who's speaking
 It has two parts, released separately:
 
 - **The VoiceCaptions app** runs on your PC. It turns speech into text, either on your PC or with Deepgram, and saves each call as a session you can search later.
-- **The plugin** runs inside Vesktop. It sends each person's voice, labeled with who they are, to the app, shows the captions over Discord, and adds a **Transcribe** button next to Mute and Deafen.
+- **The plugin** runs inside Vesktop. It sends each person's voice, labeled with who they are (name and avatar), to the app, shows the captions over Discord, and adds a **Transcribe** button next to Mute and Deafen.
 
 ![The VoiceCaptions app captioning a call](docs/app.png)
 
@@ -21,15 +21,17 @@ It has two parts, released separately:
 
 1. Download `VoiceCaptions-Setup-….exe` from the latest **VoiceCaptions** release on the [Releases page](../../releases) and run it. It installs for your Windows account only, so it doesn't ask for admin rights. Node.js is included.
 2. VoiceCaptions opens in your browser. Choose how to recognize speech:
-   - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download.
+   - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time.
    - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit.
 3. Click **Start captions**, or use the **Transcribe** button in Discord. To check it works without Discord, click the microphone button at the top and talk.
 
-Start it again from the Start menu. A small window runs in the background while you use it; closing that window quits VoiceCaptions.
+Start it again from the Start menu. VoiceCaptions runs in the background with an icon in the notification area (by the clock): click it to open the app, or right-click it to turn captions on or off or to quit. Its log is in `%APPDATA%\VoiceCaptions\logs`.
 
 ### Updates
 
 The app checks GitHub for a new version when it starts and every 6 hours (turn this off with **Check for updates**; click the version number to check now). When one is out, click **Update**, then **Restart to update**. Your settings and sessions are kept.
+
+Updates and model downloads are checked against a SHA-256 checksum before anything is unpacked, so a damaged download is thrown away. If a new version fails to start, VoiceCaptions goes back to the last version that worked and doesn't offer the broken one again.
 
 ### The status dot
 
@@ -68,7 +70,7 @@ Turn off **Save sessions** to keep nothing. Uninstalling VoiceCaptions leaves `%
 
 ### The Transcribe button
 
-The plugin adds a **Transcribe** button next to Mute and Deafen at the bottom left of Discord. Click it to turn captions on: if the VoiceCaptions app isn't running, it starts it first. The icon turns green while captions are on; click it again to turn them off. If you installed the app somewhere other than the default folder, set **App path** in the plugin settings to your `VoiceCaptions.cmd`.
+The plugin adds a **Transcribe** button next to Mute and Deafen at the bottom left of Discord. Click it to turn captions on: if the VoiceCaptions app isn't running, it starts it in the background first, without opening a window. The icon turns green while captions are on; click it again to turn them off. If you installed the app somewhere other than the default folder, set **App path** in the plugin settings to your `VoiceCaptions.cmd`.
 
 ### Plugin settings
 
@@ -122,7 +124,7 @@ node server.mjs --engine sherpa
 DEEPGRAM_API_KEY=your_key node server.mjs --engine deepgram --language multi
 ```
 
-Options: `--port`, `--transcript <file>`, `--model <folder>`, `--threads`, `--deepgram-model`. See the top of `server.mjs`. Download a model for it with `./download-model.sh`.
+Options: `--port`, `--transcript <file>`, `--model <folder>`, `--punctuation <folder>`, `--threads`, `--deepgram-model`. See the top of `server.mjs`. Download a model for it with `./download-model.sh` (and the punctuation model with `./download-model.sh sherpa-onnx-online-punct-en-2024-08-06`).
 
 To play WAV files as fake speakers talking at the same time in a fake call, start the app, then run:
 
@@ -149,25 +151,25 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `overlay.ts` draws the caption box, `native.ts` is the bridge to the app and starts it.
 - `app/app.mjs`, `app/ui/index.html`: the app and its page.
 - `app/server.mjs`: the app without a window.
-- `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions, `updater.mjs` updates installed copies, `models.mjs` downloads models, `settings.mjs` and `paths.mjs` handle settings and the data folder.
-- `app/engines/`: Deepgram and sherpa-onnx. Each needs only `createSession(userId, emit)`, so adding another is straightforward.
+- `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
+- `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
 - `app/test/`: tests (`npm test`).
-- `installer/`: the Inno Setup script, launcher and icon.
+- `installer/`: the Inno Setup script and the launcher, which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). The icon is in `app/assets/`.
 
 ### CI and releases
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **App:** runs the tests on Windows (two speakers at once through the local model, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts through its launcher, and uninstalls.
+- **App:** runs the tests on Windows (two speakers at once through the local model, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, and uninstalls.
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. The weekly run catches Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
 To release, raise the version and push to `main`:
 
 | Part | Version lives in | Tag | Release contains |
 |---|---|---|---|
-| App | `app/package.json` | `app-v0.3.0` | `VoiceCaptions-Setup-0.3.0.exe`, and `VoiceCaptions-update-v0.3.0.tar.gz` for installed copies to update from |
-| Plugin | `plugin/package.json` | `plugin-v0.3.0` | `vencord-with-voicecaptions-v0.3.0.zip` |
+| App | `app/package.json` | `app-v0.4.0` | `VoiceCaptions-Setup-0.4.0.exe`, and `VoiceCaptions-update-v0.4.0.tar.gz` with its `.sha256` for installed copies to update from |
+| Plugin | `plugin/package.json` | `plugin-v0.4.0` | `vencord-with-voicecaptions-v0.4.0.zip` |
 
 After the tests and builds pass, CI publishes a release for each part whose version has none yet. Pushes that don't change a version publish nothing. Creating a release by hand with one of these tags also works; CI attaches the files.
 
-Installed apps look for the newest `app-v` release that isn't a draft or prerelease and has an update file.
+Installed apps look for the newest `app-v` release that isn't a draft or prerelease and has an update file and checksum.

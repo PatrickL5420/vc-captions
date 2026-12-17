@@ -139,6 +139,17 @@ function displayName(userId: string) {
     return nick || user?.globalName || user?.username || userId;
 }
 
+/** The speaker's avatar (their server avatar if they have one), for the app's transcript. */
+function avatarUrl(userId: string) {
+    try {
+        const channelId = SelectedChannelStore.getVoiceChannelId();
+        const guildId = channelId ? ChannelStore.getChannel(channelId)?.guild_id : null;
+        return UserStore.getUser(userId)?.getAvatarURL(guildId ?? null, 80, false) ?? null;
+    } catch {
+        return null;
+    }
+}
+
 /** The call you're in, for the app's status and session names. */
 function voiceChannel() {
     const id = SelectedChannelStore.getVoiceChannelId();
@@ -177,7 +188,7 @@ function startTap(key: string, userId: string, stream: MediaStream, track: Media
             if (!appConnected) return;
             if (!namesSent.has(userId)) {
                 namesSent.add(userId);
-                void Native.sendControl({ type: "name", userId, name: displayName(userId) });
+                void Native.sendControl({ type: "name", userId, name: displayName(userId), avatar: avatarUrl(userId) });
             }
             void Native.sendAudio(userId, new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
         },

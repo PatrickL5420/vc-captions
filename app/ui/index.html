@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: https://cdn.discordapp.com https://media.discordapp.net; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="/favicon.ico">
 <title>VoiceCaptions</title>
 <style>
 :root {
@@ -165,13 +167,14 @@ select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csv
 .clear-filters:hover { text-decoration: underline; }
 
 .messages { flex: 1; overflow-y: auto; padding: 8px 0 16px; min-height: 0; }
-.msg { display: grid; grid-template-columns: 72px 1fr; padding: 2px 48px 2px 0; position: relative; }
+.msg { display: grid; grid-template-columns: 72px 1fr; padding: 2px 48px 2px 0; position: relative; content-visibility: auto; contain-intrinsic-size: auto 24px; }
+.msg.head { contain-intrinsic-size: auto 46px; }
 .msg:hover { background: rgba(2,2,2,.12); }
 .msg.head { margin-top: 14px; }
 .msg .av-col { display: flex; justify-content: center; }
 .msg .gutter-time { font-size: 11px; color: var(--faint); visibility: hidden; padding-top: 3px; }
 .msg:hover .gutter-time { visibility: visible; }
-.av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #111214; flex: none; user-select: none; }
+.av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #111214; flex: none; user-select: none; object-fit: cover; background: var(--bg-3); }
 .msg-meta { display: flex; align-items: baseline; gap: 8px; }
 .msg-name { font-weight: 600; color: var(--header); font-size: 15px; }
 .msg-time { color: var(--faint); font-size: 12px; }
@@ -275,6 +278,8 @@ dialog pre { margin: 0; padding: 12px 16px; height: 55vh; overflow: auto; font: 
             <div id="local-panel">
                 <div class="label">Model</div>
                 <div id="models"></div>
+                <label class="switch-row">Punctuation <input type="checkbox" class="switch" id="opt-punct"></label>
+                <div id="punct-dl"></div>
             </div>
 
             <div id="deepgram-panel" hidden>
@@ -424,6 +429,7 @@ function handle(msg) {
             settings = msg.settings; models = msg.models; state = msg.state; discord = msg.discord;
             update = msg.update; sessions = msg.sessions; liveSession = msg.session;
             liveLines = msg.sessionLines ?? [];
+            rememberAvatars(msg.session?.avatars);
             $("log").textContent = msg.log.join("\n");
             for (const id of [...speakers.keys()]) removeSpeaker(id);
             renderAll();
@@ -454,6 +460,7 @@ function handle(msg) {
         case "speaker-left": removeSpeaker(msg.userId); break;
         case "session-lines":
             if (view.kind === "session" && view.id === msg.id) {
+                rememberAvatars(msg.meta?.avatars);
                 view.meta = msg.meta; view.lines = msg.lines;
                 if (msg.focus != null) view.focus = msg.focus;
                 renderView(); renderMessages();
@@ -504,11 +511,25 @@ function initials(name) {
     const parts = String(name || "?").trim().split(/[\s_.-]+/).filter(Boolean);
     return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[1][0] : "")).toUpperCase();
 }
-function avatar(userId, name) {
+const avatars = new Map(); // userId -> Discord avatar URL, as the plugin reported it
+function initialsAvatar(userId, name) {
     const a = h("div", "av", initials(name));
     a.style.background = colorFor(userId);
     a.setAttribute("aria-hidden", "true");
     return a;
+}
+function avatar(userId, name, url = avatars.get(userId)) {
+    if (!url) return initialsAvatar(userId, name);
+    const img = h("img", "av");
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.src = url;
+    img.addEventListener("error", () => img.replaceWith(initialsAvatar(userId, name)), { once: true });
+    return img;
+}
+function rememberAvatars(map) {
+    for (const [id, url] of Object.entries(map ?? {})) if (url && !avatars.has(id)) avatars.set(id, url);
 }
 function channelTitle(c) { return c?.name || "Voice call"; }
 
@@ -522,6 +543,7 @@ function renderSettings() {
     $("opt-save").checked = !!settings.saveSessions;
     $("opt-autostart").checked = !!settings.autoStart;
     $("opt-updates").checked = !!settings.checkUpdates;
+    $("opt-punct").checked = settings.punctuation !== false;
     if (document.activeElement !== $("opt-port")) $("opt-port").value = settings.port ?? 7317;
 }
 function save(changes) {
@@ -539,14 +561,48 @@ $("dg-key").addEventListener("change", e => {
 $("opt-save").addEventListener("change", e => save({ saveSessions: e.target.checked }));
 $("opt-autostart").addEventListener("change", e => save({ autoStart: e.target.checked }));
 $("opt-updates").addEventListener("change", e => save({ checkUpdates: e.target.checked }));
+$("opt-punct").addEventListener("change", e => save({ punctuation: e.target.checked }));
 $("opt-port").addEventListener("change", e => {
     const port = Number(e.target.value);
     if (Number.isInteger(port) && port >= 1024 && port <= 65535) save({ port });
     else e.target.value = settings.port;
 });
 
+function progressBlock(label, d, sizeMB) {
+    const total = d.total || sizeMB * 1e6;
+    const pct = Math.min(100, Math.round(d.received / total * 100));
+    const wrap = h("div", "dl");
+    const bar = h("div", "bar");
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", label);
+    bar.setAttribute("aria-valuenow", pct);
+    const fill = h("div"); fill.style.width = `${pct}%`;
+    bar.append(fill);
+    const info = h("div", "dl-row");
+    info.append(h("span", "", d.unpacking ? "Unpacking…" : `${pct}%`), h("span", "", `${mb(d.received)} / ${mb(total)}`));
+    wrap.append(bar, info);
+    return wrap;
+}
+
+function renderPunctuation() {
+    const p = models.find(m => m.kind === "punctuation");
+    const box = $("punct-dl");
+    box.replaceChildren();
+    if (!p || settings.punctuation === false) return;
+    if (p.download && !p.download.error) box.append(progressBlock("Downloading punctuation", p.download, p.downloadMB));
+    else if (p.download?.error) {
+        const err = h("div", "dl-err", `Download failed: ${p.download.error} `);
+        const retry = h("button", "clear-filters", "Retry");
+        retry.type = "button";
+        retry.addEventListener("click", () => send({ cmd: "download", id: p.id }));
+        err.append(retry);
+        box.append(err);
+    }
+}
+
 function renderModels() {
-    $("models").replaceChildren(...models.map(m => {
+    renderPunctuation();
+    $("models").replaceChildren(...models.filter(m => m.kind !== "punctuation").map(m => {
         const el = h("div", "model");
         el.classList.toggle("installed", m.installed);
         el.classList.toggle("selected", m.installed && settings.model === m.id);
@@ -577,19 +633,7 @@ function renderModels() {
         }
         el.append(row);
         if (d && !d.error) {
-            const total = d.total || m.downloadMB * 1e6;
-            const pct = Math.min(100, Math.round(d.received / total * 100));
-            const wrap = h("div", "dl");
-            const bar = h("div", "bar");
-            bar.setAttribute("role", "progressbar");
-            bar.setAttribute("aria-label", `Downloading ${m.name}`);
-            bar.setAttribute("aria-valuenow", pct);
-            const fill = h("div"); fill.style.width = `${pct}%`;
-            bar.append(fill);
-            const info = h("div", "dl-row");
-            info.append(h("span", "", `${pct}%`), h("span", "", `${mb(d.received)} / ${mb(total)}`));
-            wrap.append(bar, info);
-            el.append(wrap);
+            el.append(progressBlock(`Downloading ${m.name}`, d, m.downloadMB));
         } else if (d?.error) {
             el.append(h("div", "dl-err", `Download failed: ${d.error}`));
         }
@@ -650,7 +694,7 @@ function renderDiscord() {
 function renderUpdate() {
     const box = $("update");
     const u = update ?? {};
-    $("version").title = u.checking ? "Checking for updates…" : u.info && !u.info.available ? `Up to date (v${appVersion}). Click to check again.` : "Check for updates";
+    $("version").title = u.checking ? "Checking for updates…" : u.info?.failed ? `v${u.info.latest} didn't start, so v${appVersion} is running. Click to check again.` : u.info && !u.info.available ? `Up to date (v${appVersion}). Click to check again.` : "Check for updates";
     if (!u.info?.available && !u.error) { box.hidden = true; return; }
     box.hidden = false;
     box.replaceChildren();
@@ -690,7 +734,8 @@ function renderUpdate() {
 $("version").addEventListener("click", () => send({ cmd: "check-update" }));
 
 /* ---------- Live speakers ---------- */
-function speaker(userId, name) {
+function speaker(userId, name, url) {
+    if (url) avatars.set(userId, url);
     let s = speakers.get(userId);
     if (!s) {
         const el = h("div", "speaker");
@@ -705,10 +750,11 @@ function speaker(userId, name) {
         speakers.set(userId, s);
         $("speaking").append(el);
     }
-    if (s.name !== name) {
+    if (s.name !== name || s.avatar !== avatars.get(userId)) {
         s.name = name;
+        s.avatar = avatars.get(userId);
         s.el.querySelector(".who").textContent = name;
-        s.el.replaceChild(avatar(userId, name), s.el.querySelector(".av"));
+        s.el.querySelector(".av")?.replaceWith(avatar(userId, name));
     }
     return s;
 }
@@ -717,24 +763,25 @@ function paintSpeaker(s) {
     s.el.querySelector(".interim").textContent = s.interim ? `${s.final ? " " : ""}${s.interim}` : "";
     s.el.hidden = view.kind !== "live" || (!s.final && !s.interim && !s.el.classList.contains("talking"));
 }
-function onLevel({ userId, name, level }) {
-    const s = speaker(userId, name);
+function onLevel({ userId, name, avatar: url, level }) {
+    const s = speaker(userId, name, url);
     const talking = level > 0.04;
     s.el.classList.toggle("talking", talking);
     clearTimeout(s.decay);
     s.decay = setTimeout(() => { s.el.classList.remove("talking"); paintSpeaker(s); }, 350);
     paintSpeaker(s);
 }
-function onCaption({ userId, name, text, final, at }) {
-    const s = speaker(userId, name);
+function onCaption({ userId, name, avatar: url, text, final, at }) {
+    const s = speaker(userId, name, url);
     if (final) {
         s.final = text;
         s.interim = "";
         clearTimeout(s.fade);
         s.fade = setTimeout(() => { s.final = ""; paintSpeaker(s); }, 5000);
-        liveLines.push({ t: at, userId, name, text });
+        const line = { t: at, userId, name, text, avatar: avatars.get(userId) };
+        liveLines.push(line);
         if (liveLines.length > 20000) liveLines.splice(0, liveLines.length - 20000);
-        if (view.kind === "live") scheduleMessages();
+        if (view.kind === "live" && !appendLive(line)) scheduleMessages();
     } else {
         s.interim = text;
         s.final = "";
@@ -881,16 +928,51 @@ function renderMessages() {
 
     if (!shown.length) {
         box.replaceChildren(filtered && n ? Object.assign(h("div", "none"), { textContent: "No messages match." }) : emptyState());
+        lastRendered = null;
         return;
     }
     const frag = document.createDocumentFragment();
-    let prev = null, prevDay = null;
+    let prev = null;
     for (const l of shown) {
-        const day = new Date(l.t).toDateString();
-        if (day !== prevDay) {
-            frag.append(h("div", "day", dayLabel(l.t)));
-            prevDay = day; prev = null;
-        }
+        frag.append(...messageRows(l, prev, filtered, f.q));
+        prev = l;
+    }
+    box.replaceChildren(frag);
+    lastRendered = shown.length && !filtered && !sortNewest && view.kind === "live" ? shown[shown.length - 1] : null;
+
+    if (view.kind === "session" && view.focus != null && view.lines) {
+        const el = box.querySelector(`[data-t="${view.focus}"]`);
+        view.focus = null;
+        if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("focus"); }
+    } else if (stick) {
+        scrollToEdge();
+    }
+}
+
+// The last line drawn in the live view, when the view shows every line oldest first:
+// a new caption is then appended as one row instead of redrawing the whole transcript.
+let lastRendered = null;
+function appendLive(line) {
+    const all = liveLines;
+    if (!lastRendered || all.length < 2 || all[all.length - 2] !== lastRendered || all.length >= 20000) return false;
+    const sel = $("who");
+    if (![...sel.options].some(o => o.value === line.userId)) return false;
+    const box = $("messages");
+    const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.append(...messageRows(line, lastRendered, false, ""));
+    lastRendered = line;
+    $("count").textContent = `${all.length} messages`;
+    if (stick) scrollToEdge();
+    return true;
+}
+
+function messageRows(l, prev, filtered, q) {
+    const out = [];
+    if (!prev || new Date(prev.t).toDateString() !== new Date(l.t).toDateString()) {
+        out.push(h("div", "day", dayLabel(l.t)));
+        prev = null;
+    }
+    {
         const grouped = !filtered && prev && prev.userId === l.userId && Math.abs(l.t - prev.t) < 5 * 60000;
         const row = h("div", grouped ? "msg" : "msg head");
         row.dataset.t = l.t;
@@ -900,13 +982,13 @@ function renderMessages() {
             gt.title = fullFmt.format(l.t);
             col.append(gt);
         } else {
-            col.append(avatar(l.userId, l.name));
+            col.append(avatar(l.userId, l.name, l.avatar));
         }
         const body = h("div");
         if (!grouped) {
             const meta = h("div", "msg-meta");
             const name = h("span", "msg-name");
-            name.append(highlight(l.name, f.q));
+            name.append(highlight(l.name, q));
             name.style.color = colorFor(l.userId);
             const time = h("time", "msg-time", timeSecFmt.format(l.t));
             time.title = fullFmt.format(l.t);
@@ -915,21 +997,12 @@ function renderMessages() {
             body.append(meta);
         }
         const text = h("div", "msg-text");
-        text.append(highlight(l.text, f.q));
+        text.append(highlight(l.text, q));
         body.append(text);
         row.append(col, body);
-        frag.append(row);
-        prev = l;
+        out.push(row);
     }
-    box.replaceChildren(frag);
-
-    if (view.kind === "session" && view.focus != null && view.lines) {
-        const el = box.querySelector(`[data-t="${view.focus}"]`);
-        view.focus = null;
-        if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("focus"); }
-    } else if (stick) {
-        scrollToEdge();
-    }
+    return out;
 }
 function scrollToEdge() {
     const box = $("messages");

@@ -49,6 +49,19 @@ test("sherpa: two simultaneous speakers are transcribed and labeled", { skip: !e
     }
 });
 
+const punctDir = modelDirFor("punct");
+test("sherpa: punctuation adds capitals and full stops", { skip: !(existsSync(modelDir) && existsSync(punctDir)) && "model not downloaded" }, async () => {
+    const cli = startCli(["--engine", "sherpa", "--port", "7394", "--punctuation", punctDir]);
+    try {
+        await cli.ready;
+        const finals = (await client(7394, [join(wavs, "0.wav")])).join("\n");
+        assert.match(finals, /Speaker 1: After early nightfall, the yellow lamps/);
+        assert.match(finals, /brothels\.$/m);
+    } finally {
+        cli.proc.kill();
+    }
+});
+
 test("deepgram: audio, interim and final results flow through a mock server", async () => {
     let bytes = 0;
     let finalized = false;

@@ -25,7 +25,7 @@ let app;
 
 before(async () => {
     mkdirSync(dataDir, { recursive: true });
-    writeFileSync(settingsFile, JSON.stringify({ engine: "local", model: "standard", port: CAPTIONS, saveSessions: true, autoStart: hasModel, checkUpdates: false }));
+    writeFileSync(settingsFile, JSON.stringify({ engine: "local", model: "standard", port: CAPTIONS, saveSessions: true, autoStart: hasModel, checkUpdates: false, punctuation: false }));
     app = spawn(process.execPath, ["app.mjs", "--no-open", "--gui-port", String(GUI)], {
         cwd: root,
         env: { ...process.env, VC_CAPTIONS_DATA: dataDir },
@@ -81,7 +81,7 @@ test("sends state and settings without revealing the API key", async () => {
     await c.ready;
     const hello = await c.waitFor(m => m.type === "hello");
     assert.equal(hello.settings.engine, "local");
-    assert.equal(hello.models.length, 2);
+    assert.deepEqual(hello.models.map(m => m.kind), ["speech", "speech", "punctuation"]);
 
     c.ws.send(JSON.stringify({ cmd: "save", settings: { deepgramKey: "secret-key-1234" } }));
     const saved = await c.waitFor(m => m.type === "settings" && m.settings.hasKey);

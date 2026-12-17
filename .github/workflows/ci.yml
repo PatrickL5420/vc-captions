@@ -32,6 +32,7 @@ concurrency:
 env:
   FORCE_COLOR: true
   SHERPA_MODEL: sherpa-onnx-streaming-zipformer-en-2023-06-26
+  PUNCT_MODEL: sherpa-onnx-online-punct-en-2024-08-06
 
 jobs:
   app:
@@ -54,16 +55,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Cache speech model
+      - name: Cache models
         id: model-cache
         uses: actions/cache@v6
         with:
-          path: app/models/${{ env.SHERPA_MODEL }}
-          key: sherpa-model-${{ env.SHERPA_MODEL }}
+          path: |
+            app/models/${{ env.SHERPA_MODEL }}
+            app/models/${{ env.PUNCT_MODEL }}
+          key: sherpa-models-${{ env.SHERPA_MODEL }}-${{ env.PUNCT_MODEL }}
 
-      - name: Download speech model
+      - name: Download models
         if: steps.model-cache.outputs.cache-hit != 'true'
-        run: ./download-model.sh "$SHERPA_MODEL"
+        run: |
+          ./download-model.sh "$SHERPA_MODEL"
+          ./download-model.sh "$PUNCT_MODEL"
+
+      - name: Check the tray script parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\core\tray.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; exit 1 }
+          "tray.ps1 parses"
 
       - name: Run tests
         run: VC_CAPTIONS_MODELS="$PWD/models" VC_CAPTIONS_DATA="$(cygpath -u "$RUNNER_TEMP")/test-data" npm test
@@ -75,12 +88,14 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           stage="$tmp/stage"
           mkdir -p "$stage/node" "$tmp/out"
-          cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json core engines ui "$stage/"
+          cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json assets core engines ui "$stage/"
           (cd "$stage" && npm ci --omit=dev --no-audit --no-fund)
           cp "$(dirname "$(command -v node)")/node.exe" "$stage/node/node.exe"
           (cd "$stage" && ./node/node.exe -e 'require("sherpa-onnx-node"); console.log("speech engine loads")')
           # What installed copies download to update themselves.
           tar -czf "$tmp/out/VoiceCaptions-update-v$version.tar.gz" -C "$stage" .
+          # The app only installs an update whose SHA-256 matches this file.
+          (cd "$tmp/out" && sha256sum "VoiceCaptions-update-v$version.tar.gz" > "VoiceCaptions-update-v$version.tar.gz.sha256" && cat ./*.sha256)
 
       - name: Build the installer
         working-directory: installer
@@ -102,15 +117,42 @@ jobs:
           ls "$root" "$root/versions"
           [ "$(cat "$root/current.txt")" = "$VERSION" ] || { echo "current.txt doesn't name $VERSION"; exit 1; }
 
-          # Start it the way the shortcut does, through the launcher.
-          (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398" < /dev/null > "$tmp/app.log" 2>&1) &
-          for _ in $(seq 1 30); do
-            if health=$(curl -sf http://127.0.0.1:7398/health); then break; fi
-            sleep 1
-          done
-          echo "health: ${health:-none}"
-          cat "$tmp/app.log"
-          case "${health:-}" in *"\"version\":\"$VERSION\""*) ;; *) echo "installed app didn't start"; exit 1 ;; esac
+          health() { # waits for the app on port 7398 and checks it runs version $1
+            local h=""
+            for _ in $(seq 1 60); do
+              if h=$(curl -sf http://127.0.0.1:7398/health); then break; fi
+              sleep 1
+            done
+            echo "health: ${h:-none}"
+            case "$h" in *"\"version\":\"$1\""*) ;; *) echo "expected version $1"; cat "$logfile" || true; return 1 ;; esac
+          }
+          stop_app() {
+            powershell.exe -NoProfile -Command "Get-Process node -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '$(cygpath -w "$root")*' } | Stop-Process -Force"
+            for _ in $(seq 1 30); do curl -sf http://127.0.0.1:7398/health >/dev/null || return 0; sleep 1; done
+            echo "app didn't stop"; return 1
+          }
+          logfile="$(cygpath -u "$APPDATA")/VoiceCaptions/logs/voicecaptions.log"
+
+          # Start it the way the shortcut does, through the launcher. It starts the app in the
+          # background (tray icon, no console) and returns once the app answers.
+          (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398") < /dev/null
+          health "$VERSION"
+          [ -f "$logfile" ] || { echo "no log file at $logfile"; exit 1; }
+          # After running for a while, the version is marked as known to work.
+          for _ in $(seq 1 40); do [ -f "$root/good.txt" ] && break; sleep 1; done
+          [ "$(cat "$root/good.txt" 2>/dev/null)" = "$VERSION" ] || { echo "good.txt wasn't written"; exit 1; }
+
+          # Rollback: an update that can't start is marked bad and the working version runs instead.
+          stop_app
+          cp -r "$root/versions/$VERSION" "$root/versions/9.9.9"
+          echo 'throw new Error("broken on purpose");' > "$root/versions/9.9.9/app.mjs"
+          printf 9.9.9 > "$root/current.txt"
+          (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398") < /dev/null || true
+          health "$VERSION"
+          [ "$(tr -d '\r\n ' < "$root/current.txt")" = "$VERSION" ] || { echo "current.txt wasn't rolled back"; exit 1; }
+          [ "$(tr -d '\r\n ' < "$root/bad.txt")" = 9.9.9 ] || { echo "bad.txt doesn't name 9.9.9"; exit 1; }
+          echo "rolled back from a broken update"
+          tail -20 "$logfile"
 
           # The uninstaller stops the running app and removes everything but the user's data.
           "$root/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
@@ -125,6 +167,7 @@ jobs:
           path: |
             ${{ runner.temp }}/out/*.exe
             ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/*.sha256
 
   plugin:
     name: Plugin (Vencord build)
@@ -214,6 +257,7 @@ jobs:
             if [ "$1" = app ]; then
               echo "artifacts/voicecaptions-windows/VoiceCaptions-Setup-${2#v}.exe"
               echo "artifacts/voicecaptions-windows/VoiceCaptions-update-$2.tar.gz"
+              echo "artifacts/voicecaptions-windows/VoiceCaptions-update-$2.tar.gz.sha256"
             else
               file="vencord-with-voicecaptions-$2.zip"
               [ -f "$file" ] || (cd artifacts/vencord-with-voicecaptions && zip -qr "../../$file" .)

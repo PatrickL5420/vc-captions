@@ -1,109 +1,68 @@
 // Local engine using sherpa-onnx streaming transducer models (e.g. streaming Zipformer).
-// One recognizer is shared; each speaker gets their own stream.
-import { existsSync, readdirSync } from "node:fs";
-import { createRequire } from "node:module";
-import { basename, join } from "node:path";
+// The model runs in a worker thread (sherpa-worker.mjs): one recognizer, one stream
+// per speaker. Optional punctuation model for finished sentences.
+import { Worker } from "node:worker_threads";
 
-import { SAMPLE_RATE } from "../protocol.mjs";
-
-const require = createRequire(import.meta.url);
-
-function pick(dir, pattern) {
-    const files = readdirSync(dir).filter(f => pattern.test(f));
-    // Prefer int8-quantized files: faster on CPU with little accuracy loss.
-    return files.find(f => f.includes("int8")) ?? files[0];
-}
-
-function findModel(dir) {
-    if (!dir || !existsSync(dir)) {
-        throw new Error(`Model folder not found: ${dir}. Run ./download-model.sh or pass --model <folder>.`);
-    }
-    const encoder = pick(dir, /^encoder.*\.onnx$/);
-    const decoder = pick(dir, /^decoder.*\.onnx$/);
-    const joiner = pick(dir, /^joiner.*\.onnx$/);
-    if (!encoder || !decoder || !joiner || !existsSync(join(dir, "tokens.txt"))) {
-        throw new Error(`${dir} doesn't look like a streaming transducer model (need encoder/decoder/joiner .onnx and tokens.txt).`);
-    }
-    return { encoder: join(dir, encoder), decoder: join(dir, decoder), joiner: join(dir, joiner), tokens: join(dir, "tokens.txt") };
-}
-
-/** Models trained on LibriSpeech output ALL CAPS; make that readable. */
-function tidy(text) {
-    const t = text.trim();
-    if (!t || t !== t.toUpperCase()) return t;
-    const lower = t.toLowerCase().replace(/\bi\b/g, "I");
-    return lower.charAt(0).toUpperCase() + lower.slice(1);
-}
-
-export function createSherpaEngine({ modelDir, threads = 2, provider = "cpu", log }) {
-    let sherpa;
-    try {
-        sherpa = require("sherpa-onnx-node");
-    } catch (e) {
-        throw new Error(`sherpa-onnx-node isn't installed (${e.message}). Run: npm install sherpa-onnx-node`);
-    }
-    const model = findModel(modelDir);
-
-    const recognizer = new sherpa.OnlineRecognizer({
-        featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-        modelConfig: {
-            transducer: { encoder: model.encoder, decoder: model.decoder, joiner: model.joiner },
-            tokens: model.tokens,
-            numThreads: threads,
-            provider,
-            debug: 0,
-        },
-        decodingMethod: "greedy_search",
-        enableEndpoint: true,
-        rule1MinTrailingSilence: 2.4,
-        rule2MinTrailingSilence: 0.8,
-        rule3MinUtteranceLength: 20,
+/** Resolves to the engine once the model has loaded in the worker. */
+export function createSherpaEngine({ modelDir, threads = 2, provider = "cpu", punctuationDir = null, log }) {
+    const worker = new Worker(new URL("./sherpa-worker.mjs", import.meta.url), {
+        workerData: { modelDir, threads, provider, punctuationDir },
     });
-    log(`Loaded ${model.encoder}`);
+    const emitters = new Map(); // id -> emit
+    let nextId = 1;
+    let closed = false;
 
-    function createSession(_userId, emit) {
-        const stream = recognizer.createStream();
-        let lastText = "";
+    return new Promise((resolve, reject) => {
+        worker.on("message", msg => {
+            if (msg.type === "result") emitters.get(msg.id)?.({ text: msg.text, final: msg.final });
+            else if (msg.type === "log") log(msg.message);
+            else if (msg.type === "error") {
+                reject(new Error(msg.message));
+                void worker.terminate();
+            } else if (msg.type === "ready") resolve(engine(msg.name));
+        });
+        worker.on("error", e => {
+            log(`Speech engine crashed: ${e.message}`);
+            reject(e);
+        });
+        worker.on("exit", code => {
+            if (!closed && code) log(`Speech engine stopped (${code})`);
+            reject(new Error("The speech engine stopped while loading."));
+        });
+    });
 
-        function decode() {
-            while (recognizer.isReady(stream)) recognizer.decode(stream);
-            const text = tidy(recognizer.getResult(stream).text ?? "");
-            if (recognizer.isEndpoint(stream)) {
-                if (text) emit({ text, final: true });
-                recognizer.reset(stream);
-                lastText = "";
-            } else if (text && text !== lastText) {
-                lastText = text;
-                emit({ text, final: false });
-            }
-        }
-
-        function accept(samples) {
-            stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
-        }
-
+    function engine(name) {
         return {
-            write(pcm) {
-                // Frames can start at odd byte offsets; copy so the Int16 view is aligned.
-                const aligned = pcm.byteOffset % 2 === 0 ? pcm : new Uint8Array(pcm);
-                const view = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength >> 1);
-                const samples = new Float32Array(view.length);
-                for (let i = 0; i < view.length; i++) samples[i] = view[i] / 32768;
-                accept(samples);
-                decode();
+            name,
+            setPunctuation(dir) {
+                worker.postMessage({ op: "punctuation", dir });
             },
-            endUtterance() {
-                // Pad with silence so the model flushes its last words, then finalize.
-                accept(new Float32Array(SAMPLE_RATE * 0.5));
-                while (recognizer.isReady(stream)) recognizer.decode(stream);
-                const text = tidy(recognizer.getResult(stream).text ?? "");
-                if (text) emit({ text, final: true });
-                recognizer.reset(stream);
-                lastText = "";
+            createSession(_userId, emit) {
+                const id = nextId++;
+                emitters.set(id, emit);
+                worker.postMessage({ op: "open", id });
+                return {
+                    write(pcm) {
+                        // Copy into its own buffer (also fixes odd byte offsets) and hand it over.
+                        const copy = new Uint8Array(pcm.byteLength - (pcm.byteLength % 2));
+                        copy.set(pcm.subarray(0, copy.length));
+                        worker.postMessage({ op: "audio", id, pcm: copy.buffer }, [copy.buffer]);
+                    },
+                    endUtterance() {
+                        worker.postMessage({ op: "end", id });
+                    },
+                    close() {
+                        // Let any last result arrive before forgetting the speaker.
+                        worker.postMessage({ op: "close", id });
+                        setTimeout(() => emitters.delete(id), 2000).unref();
+                    },
+                };
             },
-            close() { },
+            close() {
+                closed = true;
+                emitters.clear();
+                void worker.terminate();
+            },
         };
     }
-
-    return { name: `sherpa-onnx (${basename(modelDir)})`, createSession, close() { } };
 }

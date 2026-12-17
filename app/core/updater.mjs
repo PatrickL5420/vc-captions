@@ -6,17 +6,19 @@
 //   VoiceCaptions\
 //     VoiceCaptions.cmd       launcher: runs the version named in current.txt
 //     current.txt             e.g. 0.3.0
+//     good.txt                the last version that started properly
+//     bad.txt                 a version that failed to start (not offered again)
 //     versions\0.3.0\         app files and node\node.exe
 //
 // An update unpacks the new version next to the old one, points current.txt at
-// it, and restarts. The previous version is kept for one update, then removed.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+// it, and restarts. If the new version fails to start, the launcher goes back to
+// the one in good.txt. The previous version is kept for one update, then removed.
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 
-import { writeFileAtomic } from "./fsutil.mjs";
+import { downloadVerified, writeFileAtomic } from "./fsutil.mjs";
 import { APP_DIR } from "./paths.mjs";
 import { untar } from "./untar.mjs";
 
@@ -42,6 +44,19 @@ export function installRoot() {
 }
 
 export const canSelfUpdate = () => installRoot() !== null;
+
+function readMarker(name) {
+    const root = installRoot();
+    try { return root ? readFileSync(join(root, name), "utf8").trim() : ""; } catch { return ""; }
+}
+
+/** Records that this version started properly, so the launcher can go back to it. */
+export function markGood() {
+    const root = installRoot();
+    if (!root) return;
+    if (readMarker("good.txt") !== VERSION) writeFileAtomic(join(root, "good.txt"), VERSION);
+    if (readMarker("bad.txt") === VERSION) rmSync(join(root, "bad.txt"), { force: true });
+}
 export const releasesPage = () => `https://github.com/${REPO}/releases`;
 
 /** Returns { current, latest, available, asset, page }. */
@@ -57,13 +72,19 @@ export async function checkForUpdate({ signal } = {}) {
         if (!m || r.draft || r.prerelease) continue;
         if (!best || compareVersions(m[1], best.version) > 0) best = { version: m[1], release: r };
     }
-    const available = !!best && compareVersions(best.version, VERSION) > 0;
-    const asset = best?.release.assets?.find(a => a.name === `VoiceCaptions-update-v${best.version}.tar.gz`) ?? null;
+    // A version that failed to start here isn't offered again; a newer fix is.
+    const failed = !!best && readMarker("bad.txt") === best.version;
+    const available = !!best && compareVersions(best.version, VERSION) > 0 && !failed;
+    const name = `VoiceCaptions-update-v${best?.version}.tar.gz`;
+    const asset = best?.release.assets?.find(a => a.name === name) ?? null;
+    const sum = best?.release.assets?.find(a => a.name === `${name}.sha256`) ?? null;
     return {
         current: VERSION,
         latest: best?.version ?? VERSION,
         available,
-        asset: asset ? { url: asset.browser_download_url, size: asset.size } : null,
+        failed,
+        // Without a checksum the app won't install it itself; the page offers the download instead.
+        asset: asset && sum ? { url: asset.browser_download_url, size: asset.size, sha256Url: sum.browser_download_url } : null,
         page: best?.release.html_url ?? releasesPage(),
     };
 }
@@ -72,11 +93,17 @@ export async function checkForUpdate({ signal } = {}) {
 export async function installUpdate(info, { onProgress, signal } = {}) {
     const root = installRoot();
     if (!root) throw new Error("This copy wasn't installed with the installer, so it can't update itself.");
-    if (!info?.asset) throw new Error("This release has no update file.");
+    if (!info?.asset?.sha256Url) throw new Error("This release has no update file.");
+
+    const sumRes = await fetch(info.asset.sha256Url, { signal, headers: { "User-Agent": "VoiceCaptions-updater" } });
+    if (!sumRes.ok) throw new Error(`Couldn't get the update's checksum: HTTP ${sumRes.status}`);
+    const expected = (await sumRes.text()).trim().split(/\s+/)[0];
+    if (!/^[0-9a-f]{64}$/i.test(expected)) throw new Error("The update's checksum file is invalid.");
 
     const versions = join(root, "versions");
     const dest = join(versions, info.latest);
     const staging = `${dest}.partial`;
+    const archive = `${staging}.tar.gz`;
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true });
     try {
@@ -85,15 +112,18 @@ export async function installUpdate(info, { onProgress, signal } = {}) {
         const total = Number(res.headers.get("content-length")) || info.asset.size || 0;
         let received = 0;
         let last = 0;
-        const source = Readable.fromWeb(res.body);
-        source.on("data", c => {
-            received += c.length;
-            if (Date.now() - last > 200) {
-                last = Date.now();
-                onProgress?.({ received, total });
-            }
+        await downloadVerified(res, archive, expected, {
+            what: "update",
+            signal,
+            onData(n) {
+                received += n;
+                if (Date.now() - last > 200) {
+                    last = Date.now();
+                    onProgress?.({ received, total });
+                }
+            },
         });
-        await pipeline(source, createGunzip(), untar(staging), { signal });
+        await pipeline(createReadStream(archive), createGunzip(), untar(staging), { signal });
         if (!existsSync(join(staging, "app.mjs")) || !existsSync(join(staging, "node", "node.exe"))) {
             throw new Error("The update file is incomplete.");
         }
@@ -101,6 +131,7 @@ export async function installUpdate(info, { onProgress, signal } = {}) {
         renameSync(staging, dest);
     } finally {
         rmSync(staging, { recursive: true, force: true });
+        rmSync(archive, { force: true });
     }
 
     writeFileAtomic(join(root, "current.txt"), info.latest);
@@ -112,7 +143,8 @@ export function cleanOldVersions() {
     const root = installRoot();
     if (!root) return;
     const versionsDir = join(root, "versions");
-    const keep = new Set([basename(APP_DIR)]);
+    // Keep the running version and the last one known to work.
+    const keep = new Set([basename(APP_DIR), readMarker("good.txt")]);
     const others = readdirSync(versionsDir)
         .filter(v => /^\d+\.\d+\.\d+$/.test(v) && !keep.has(v) && compareVersions(v, VERSION) < 0)
         .sort(compareVersions);
