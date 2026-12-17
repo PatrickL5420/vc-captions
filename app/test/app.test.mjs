@@ -181,7 +181,8 @@ test("a call is saved as a session that can be listed, read and searched", { ski
     assert.match(id, /^\d{4}\/\d{4}-\d{2}-\d{2}\/\d{2}-\d{2}-\d{2} Night Owls - Lounge$/);
     const dir = join(dataDir, "sessions", ...id.split("/"));
     await until(() => existsSync(join(dir, "transcript.jsonl")) && readFileSync(join(dir, "transcript.jsonl"), "utf8").includes("Mira"));
-    assert.deepEqual(readdirSync(dir).sort(), ["session.json", "transcript.jsonl", "transcript.txt"]);
+    // (A .tmp file can exist for a moment while session.json is saved.)
+    assert.deepEqual(readdirSync(dir).filter(f => !f.endsWith(".tmp")).sort(), ["session.json", "transcript.jsonl", "transcript.txt"]);
     assert.match(readFileSync(join(dir, "transcript.txt"), "utf8"), /\] Mira: .*yellow lamps/i);
 
     c.ws.send(JSON.stringify({ cmd: "load-session", id }));

@@ -1,6 +1,7 @@
 // Settings, saved as settings.json in the data folder (see paths.mjs).
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
+import { writeFileAtomic } from "./fsutil.mjs";
 import { SETTINGS_FILE } from "./paths.mjs";
 
 export { SETTINGS_FILE };
@@ -30,9 +31,7 @@ export function loadSettings() {
 export function saveSettings(settings) {
     const clean = {};
     for (const key of Object.keys(DEFAULTS)) if (key in settings) clean[key] = settings[key];
-    // Write to a temporary file first so a crash can't leave a half-written file.
-    const tmp = `${SETTINGS_FILE}.tmp`;
-    writeFileSync(tmp, JSON.stringify(clean, null, 2));
-    renameSync(tmp, SETTINGS_FILE);
+    // A crash can't leave a half-written file.
+    writeFileAtomic(SETTINGS_FILE, JSON.stringify(clean, null, 2));
     return clean;
 }

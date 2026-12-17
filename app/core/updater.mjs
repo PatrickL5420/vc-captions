@@ -10,12 +10,13 @@
 //
 // An update unpacks the new version next to the old one, points current.txt at
 // it, and restarts. The previous version is kept for one update, then removed.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 
+import { writeFileAtomic } from "./fsutil.mjs";
 import { APP_DIR } from "./paths.mjs";
 import { untar } from "./untar.mjs";
 
@@ -102,9 +103,7 @@ export async function installUpdate(info, { onProgress, signal } = {}) {
         rmSync(staging, { recursive: true, force: true });
     }
 
-    const tmp = join(root, "current.txt.tmp");
-    writeFileSync(tmp, info.latest);
-    renameSync(tmp, join(root, "current.txt"));
+    writeFileAtomic(join(root, "current.txt"), info.latest);
     onProgress?.({ received: 1, total: 1 });
 }
 

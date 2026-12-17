@@ -13,8 +13,10 @@
 // Lines are appended as they arrive, and session.json is replaced atomically,
 // so a crash loses at most the line being written. Sessions left open by a
 // crash are closed on the next start.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+
+import { writeFileAtomic } from "./fsutil.mjs";
 
 const pad = n => String(n).padStart(2, "0");
 
@@ -35,9 +37,7 @@ export function describeChannel(channel) {
 }
 
 function writeJsonAtomic(file, data) {
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2));
-    renameSync(tmp, file);
+    writeFileAtomic(file, JSON.stringify(data, null, 2));
 }
 
 export class SessionStore {

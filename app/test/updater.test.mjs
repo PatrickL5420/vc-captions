@@ -1,12 +1,12 @@
 // The updater, against a fake GitHub API and a fake install folder.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
@@ -31,7 +31,46 @@ writeFileSync(join(pkg, "empty.txt"), "");
 mkdirSync(join(pkg, dirname(longName)), { recursive: true });
 writeFileSync(join(pkg, longName), "long");
 const tarball = join(tmp, "update.tar.gz");
-execFileSync("tar", ["-czf", tarball, "-C", pkg, "."]);
+writeFileSync(tarball, makeTarGz(pkg));
+
+/** A gzipped tar of a folder, with GNU long-name entries like GNU tar writes. */
+function makeTarGz(dir) {
+    const blocks = [];
+    const header = (name, size, type) => {
+        const h = Buffer.alloc(512);
+        h.write(name.slice(0, 100), 0);
+        h.write("0000644\0", 100);
+        h.write("0000000\0", 108);
+        h.write("0000000\0", 116);
+        h.write(size.toString(8).padStart(11, "0") + "\0", 124);
+        h.write("00000000000\0", 136);
+        h.write("        ", 148);
+        h.write(type, 156);
+        h.write("ustar  \0", 257);
+        let sum = 0;
+        for (const b of h) sum += b;
+        h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+        return h;
+    };
+    const pad = n => Buffer.alloc((512 - (n % 512)) % 512);
+    const add = (name, data) => {
+        if (Buffer.byteLength(name) > 100) {
+            const long = Buffer.from(name + "\0");
+            blocks.push(header("././@LongLink", long.length, "L"), long, pad(long.length));
+        }
+        blocks.push(header(name, data.length, "0"), data, pad(data.length));
+    };
+    const walk = rel => {
+        for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+            const path = rel ? `${rel}/${e.name}` : e.name;
+            if (e.isDirectory()) walk(path);
+            else add(`./${path}`, readFileSync(join(dir, path)));
+        }
+    };
+    walk("");
+    blocks.push(Buffer.alloc(1024));
+    return gzipSync(Buffer.concat(blocks));
+}
 
 let server;
 let api;
