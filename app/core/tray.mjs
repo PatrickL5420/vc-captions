@@ -15,7 +15,7 @@ import { APP_DIR } from "./paths.mjs";
 export function startTray(handlers, { log = () => { } } = {}) {
     if (process.platform !== "win32") return null;
     const iconPath = join(APP_DIR, "assets", "VoiceCaptions.ico");
-    const script = `$IconPath = '${iconPath.replace(/'/g, "''")}'\n${readFileSync(join(APP_DIR, "core", "tray.ps1"), "utf8")}`;
+    const script = `$ProgressPreference = 'SilentlyContinue'\n$IconPath = '${iconPath.replace(/'/g, "''")}'\n${readFileSync(join(APP_DIR, "core", "tray.ps1"), "utf8")}`;
     // -EncodedCommand isn't subject to the script execution policy, unlike a .ps1 file.
     const encoded = Buffer.from(script, "utf16le").toString("base64");
     const ps = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], {
@@ -34,7 +34,17 @@ export function startTray(handlers, { log = () => { } } = {}) {
     ps.stdin.on("error", () => { });
     let errors = "";
     ps.stderr.on("data", d => { errors += d; });
-    ps.stderr.on("end", () => { if (errors.trim()) log(`Tray icon: ${errors.trim().split("\n")[0]}`); });
+    ps.stderr.on("end", () => {
+        const text = errors.trim();
+        // With stderr redirected, PowerShell reports progress ("preparing modules") as
+        // CLIXML; only error records in it are worth logging.
+        if (text.startsWith("#< CLIXML")) {
+            const msgs = [...text.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(m => m[1].replace(/_x000D__x000A_/g, " ").trim()).filter(Boolean);
+            if (msgs.length) log(`Tray icon: ${msgs.join(" ")}`);
+        } else if (text) {
+            log(`Tray icon: ${text.split("\n")[0]}`);
+        }
+    });
     createInterface({ input: ps.stdout }).on("line", line => {
         const cmd = line.trim();
         if (cmd === "open") handlers.open();
