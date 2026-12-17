@@ -2,6 +2,8 @@
 # Downloads a model for the sherpa-onnx engine into ./models.
 #   ./download-model.sh                                   the standard English speech model
 #   ./download-model.sh sherpa-onnx-online-punct-en-2024-08-06   the punctuation model
+#   ./download-model.sh sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25   English, best
+#   ./download-model.sh sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8   accurate finals (Parakeet)
 # Other streaming models: https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-transducer/index.html
 set -euo pipefail
 cd "$(dirname "$0")"

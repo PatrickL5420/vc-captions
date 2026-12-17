@@ -280,6 +280,8 @@ dialog pre { margin: 0; padding: 12px 16px; height: 55vh; overflow: auto; font: 
                 <div id="models"></div>
                 <label class="switch-row">Punctuation <input type="checkbox" class="switch" id="opt-punct"></label>
                 <div id="punct-dl"></div>
+                <label class="switch-row" title="Transcribes each finished sentence again with NVIDIA Parakeet: more accurate, a large download, and more work for the CPU">Accurate finals <input type="checkbox" class="switch" id="opt-refine"></label>
+                <div id="refine-dl"></div>
             </div>
 
             <div id="deepgram-panel" hidden>
@@ -544,6 +546,7 @@ function renderSettings() {
     $("opt-autostart").checked = !!settings.autoStart;
     $("opt-updates").checked = !!settings.checkUpdates;
     $("opt-punct").checked = settings.punctuation !== false;
+    $("opt-refine").checked = !!settings.accurateFinals;
     if (document.activeElement !== $("opt-port")) $("opt-port").value = settings.port ?? 7317;
 }
 function save(changes) {
@@ -562,6 +565,7 @@ $("opt-save").addEventListener("change", e => save({ saveSessions: e.target.chec
 $("opt-autostart").addEventListener("change", e => save({ autoStart: e.target.checked }));
 $("opt-updates").addEventListener("change", e => save({ checkUpdates: e.target.checked }));
 $("opt-punct").addEventListener("change", e => save({ punctuation: e.target.checked }));
+$("opt-refine").addEventListener("change", e => save({ accurateFinals: e.target.checked }));
 $("opt-port").addEventListener("change", e => {
     const port = Number(e.target.value);
     if (Number.isInteger(port) && port >= 1024 && port <= 65535) save({ port });
@@ -584,12 +588,13 @@ function progressBlock(label, d, sizeMB) {
     return wrap;
 }
 
-function renderPunctuation() {
-    const p = models.find(m => m.kind === "punctuation");
-    const box = $("punct-dl");
+/** Download progress or error for an extra (punctuation, accurate finals), under its switch. */
+function renderExtra(kind, on, boxId) {
+    const p = models.find(m => m.kind === kind);
+    const box = $(boxId);
     box.replaceChildren();
-    if (!p || settings.punctuation === false) return;
-    if (p.download && !p.download.error) box.append(progressBlock("Downloading punctuation", p.download, p.downloadMB));
+    if (!p || !on) return;
+    if (p.download && !p.download.error) box.append(progressBlock(`Downloading ${p.name.toLowerCase()}`, p.download, p.downloadMB));
     else if (p.download?.error) {
         const err = h("div", "dl-err", `Download failed: ${p.download.error} `);
         const retry = h("button", "clear-filters", "Retry");
@@ -601,8 +606,9 @@ function renderPunctuation() {
 }
 
 function renderModels() {
-    renderPunctuation();
-    $("models").replaceChildren(...models.filter(m => m.kind !== "punctuation").map(m => {
+    renderExtra("punctuation", settings.punctuation !== false, "punct-dl");
+    renderExtra("refine", !!settings.accurateFinals, "refine-dl");
+    $("models").replaceChildren(...models.filter(m => m.kind === "speech").map(m => {
         const el = h("div", "model");
         el.classList.toggle("installed", m.installed);
         el.classList.toggle("selected", m.installed && settings.model === m.id);

@@ -62,6 +62,35 @@ test("sherpa: punctuation adds capitals and full stops", { skip: !(existsSync(mo
     }
 });
 
+const nemotronDir = modelDirFor("best");
+test("sherpa: Nemotron transcribes a speaker", { skip: !(existsSync(nemotronDir) && existsSync(wavs)) && "model not downloaded" }, async () => {
+    const cli = startCli(["--engine", "sherpa", "--port", "7395", "--model", nemotronDir]);
+    try {
+        await cli.ready;
+        const finals = (await client(7395, [join(wavs, "0.wav")])).join("\n");
+        assert.match(finals, /Speaker 1: After early nightfall,? the yellow lamps would light up here and there,? the squalid quarter of the brothels/i);
+    } finally {
+        cli.proc.kill();
+    }
+});
+
+const parakeetDir = modelDirFor("parakeet");
+test("sherpa: accurate finals come from Parakeet", { skip: !(existsSync(modelDir) && existsSync(parakeetDir)) && "model not downloaded" }, async () => {
+    const cli = startCli(["--engine", "sherpa", "--port", "7396", "--refine", parakeetDir]);
+    try {
+        await cli.ready;
+        // Parakeet loads after the speech model; wait until it's on.
+        for (let i = 0; i < 100 && !cli.logs().includes("Accurate finals on"); i++) await new Promise(r => setTimeout(r, 200));
+        assert.match(cli.logs(), /Accurate finals on/);
+        const finals = (await client(7396, [join(wavs, "1.wav")])).join("\n");
+        // Parakeet writes its own punctuation; the streaming model alone writes none here.
+        assert.match(finals, /Speaker 1: God, as a direct consequence of the sin/);
+        assert.match(finals, /blessed soul in heaven\.$/im);
+    } finally {
+        cli.proc.kill();
+    }
+});
+
 test("deepgram: audio, interim and final results flow through a mock server", async () => {
     let bytes = 0;
     let finalized = false;

@@ -81,7 +81,7 @@ test("sends state and settings without revealing the API key", async () => {
     await c.ready;
     const hello = await c.waitFor(m => m.type === "hello");
     assert.equal(hello.settings.engine, "local");
-    assert.deepEqual(hello.models.map(m => m.kind), ["speech", "speech", "punctuation"]);
+    assert.deepEqual(hello.models.map(m => m.kind), ["speech", "speech", "speech", "punctuation", "refine"]);
 
     c.ws.send(JSON.stringify({ cmd: "save", settings: { deepgramKey: "secret-key-1234" } }));
     const saved = await c.waitFor(m => m.type === "settings" && m.settings.hasKey);

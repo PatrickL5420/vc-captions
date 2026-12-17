@@ -33,6 +33,8 @@ env:
   FORCE_COLOR: true
   SHERPA_MODEL: sherpa-onnx-streaming-zipformer-en-2023-06-26
   PUNCT_MODEL: sherpa-onnx-online-punct-en-2024-08-06
+  NEMOTRON_MODEL: sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25
+  PARAKEET_MODEL: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
 
 jobs:
   app:
@@ -62,13 +64,17 @@ jobs:
           path: |
             app/models/${{ env.SHERPA_MODEL }}
             app/models/${{ env.PUNCT_MODEL }}
-          key: sherpa-models-${{ env.SHERPA_MODEL }}-${{ env.PUNCT_MODEL }}
+            app/models/${{ env.NEMOTRON_MODEL }}
+            app/models/${{ env.PARAKEET_MODEL }}
+          key: sherpa-models-${{ env.SHERPA_MODEL }}-${{ env.PUNCT_MODEL }}-${{ env.NEMOTRON_MODEL }}-${{ env.PARAKEET_MODEL }}
 
       - name: Download models
         if: steps.model-cache.outputs.cache-hit != 'true'
         run: |
           ./download-model.sh "$SHERPA_MODEL"
           ./download-model.sh "$PUNCT_MODEL"
+          ./download-model.sh "$NEMOTRON_MODEL"
+          ./download-model.sh "$PARAKEET_MODEL"
 
       - name: Check the tray script parses
         shell: pwsh

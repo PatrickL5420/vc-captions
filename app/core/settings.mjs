@@ -16,6 +16,7 @@ export const DEFAULTS = {
     autoStart: true,
     checkUpdates: true,
     punctuation: true, // local models: add punctuation and capitals (small extra download)
+    accurateFinals: false, // local models: Parakeet transcribes each finished sentence again (large download)
 };
 
 export function loadSettings() {

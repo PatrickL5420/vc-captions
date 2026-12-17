@@ -20,7 +20,7 @@ import { parseArgs } from "node:util";
 import { WebSocketServer } from "ws";
 
 import { writeLogFile } from "./core/log.mjs";
-import { downloadModel, isInstalled, modelDir, MODELS, PUNCTUATION, removeModel } from "./core/models.mjs";
+import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUATION, removeModel } from "./core/models.mjs";
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
@@ -121,13 +121,13 @@ function publicSettings() {
     return { ...rest, hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "" };
 }
 
-/** Speech models first, then the punctuation model (kind tells them apart). */
+/** Speech models first, then the extras (kind tells them apart). */
 function modelsState() {
-    return [...MODELS, PUNCTUATION].map(m => {
+    return [...MODELS, ...EXTRAS].map(m => {
         const d = downloads.get(m.id);
         return {
             id: m.id,
-            kind: m === PUNCTUATION ? "punctuation" : "speech",
+            kind: m.kind ?? "speech",
             name: m.name,
             downloadMB: m.downloadMB,
             installed: isInstalled(m.id),
@@ -178,6 +178,7 @@ async function startCaptions() {
             language: settings.language,
             modelDir: modelDir(settings.model),
             punctuationDir: punctuationDir(),
+            refineDir: refineDir(),
         });
     } catch (e) {
         log(`Couldn't start captions: ${e.message}`);
@@ -188,11 +189,19 @@ function punctuationDir() {
     return settings.punctuation && isInstalled(PUNCTUATION.id) ? modelDir(PUNCTUATION.id) : null;
 }
 
-/** Applies the punctuation setting: downloads the model if needed, and switches it on or off live. */
-function applyPunctuation() {
+function refineDir() {
+    return settings.accurateFinals && isInstalled(PARAKEET.id) ? modelDir(PARAKEET.id) : null;
+}
+
+/** Applies the punctuation and accurate-finals settings: downloads what's missing and switches them live. */
+function applyExtras({ refine = true } = {}) {
     if (settings.engine !== "local") return;
-    if (settings.punctuation && !isInstalled(PUNCTUATION.id) && MODELS.some(m => isInstalled(m.id))) void startDownload(PUNCTUATION.id);
+    const haveSpeech = MODELS.some(m => isInstalled(m.id));
+    if (settings.punctuation && !isInstalled(PUNCTUATION.id) && haveSpeech) void startDownload(PUNCTUATION.id);
+    if (settings.accurateFinals && !isInstalled(PARAKEET.id) && haveSpeech) void startDownload(PARAKEET.id);
     service.engine?.setPunctuation?.(punctuationDir());
+    // Loading Parakeet takes a few seconds, so only restart it when its setting changed.
+    if (refine) service.engine?.setRefine?.(refineDir());
 }
 
 async function startDownload(id) {
@@ -212,14 +221,15 @@ async function startDownload(id) {
             },
         });
         downloads.delete(id);
-        if (id === PUNCTUATION.id) {
-            log("Downloaded the punctuation model");
+        const extra = EXTRAS.find(x => x.id === id);
+        if (extra) {
+            log(`Downloaded: ${extra.name}`);
         } else {
             log(`Downloaded model: ${MODELS.find(m => m.id === id).name}`);
             if (!isInstalled(settings.model)) settings = { ...DEFAULTS, ...saveSettings({ ...settings, model: id }) };
             broadcast({ type: "settings", settings: publicSettings() });
         }
-        applyPunctuation();
+        applyExtras({ refine: id === PARAKEET.id });
     } catch (e) {
         if (controller.signal.aborted) downloads.delete(id);
         else {
@@ -311,10 +321,11 @@ async function handleCommand(ws, msg) {
             const next = { ...settings, ...changes };
             if (!changes.deepgramKey) next.deepgramKey = msg.clearKey ? "" : settings.deepgramKey;
             const oldPort = settings.port;
-            const oldPunctuation = settings.punctuation;
+            const old = { punctuation: settings.punctuation, accurateFinals: settings.accurateFinals };
             settings = { ...DEFAULTS, ...saveSettings(next) };
             broadcast({ type: "settings", settings: publicSettings() });
-            if (settings.punctuation !== oldPunctuation || "engine" in changes) applyPunctuation();
+            const refineChanged = settings.accurateFinals !== old.accurateFinals;
+            if (settings.punctuation !== old.punctuation || refineChanged || "engine" in changes) applyExtras({ refine: refineChanged });
             if (Number(settings.port) !== Number(oldPort)) {
                 try { await service.listen(Number(settings.port)); } catch (e) { log(e.message); }
             }
@@ -469,7 +480,7 @@ http.listen(guiPort, "127.0.0.1", async () => {
     } catch (e) {
         log(e.message);
     }
-    applyPunctuation(); // fetches the punctuation model if it is on but missing
+    applyExtras({ refine: false }); // fetches extras that are on but missing
     if (settings.autoStart && !startProblem()) await startCaptions();
     if (settings.checkUpdates) {
         void checkUpdate();

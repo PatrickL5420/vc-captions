@@ -20,7 +20,7 @@ export const MODELS = [
     {
         id: "standard",
         name: "English",
-        description: "Most accurate. Best choice for most PCs.",
+        description: "Accurate and light. Best choice for most PCs.",
         folder: "sherpa-onnx-streaming-zipformer-en-2023-06-26",
         release: "asr-models",
         sha256: "639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282",
@@ -37,11 +37,23 @@ export const MODELS = [
         marker: "tokens.txt",
         downloadMB: 128,
     },
+    {
+        // NVIDIA Nemotron Speech Streaming 0.6B, 560 ms chunks.
+        id: "best",
+        name: "English, best",
+        description: "Most accurate. Needs a fast PC, especially with several people talking.",
+        folder: "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25",
+        release: "asr-models",
+        sha256: "78e2b79fcf7271553a74402a76b771b09ea40117a39566a79f52235b23db6358",
+        marker: "tokens.txt",
+        downloadMB: 464,
+    },
 ];
 
 /** Adds punctuation and capital letters to English captions from the local models. */
 export const PUNCTUATION = {
     id: "punct",
+    kind: "punctuation",
     name: "Punctuation",
     folder: "sherpa-onnx-online-punct-en-2024-08-06",
     release: "punctuation-models",
@@ -50,7 +62,25 @@ export const PUNCTUATION = {
     downloadMB: 31,
 };
 
-const CATALOG = [...MODELS, PUNCTUATION];
+/**
+ * NVIDIA Parakeet TDT 0.6B v3: not a streaming model, but more accurate. With
+ * "Accurate finals" on, it transcribes each finished sentence again, with punctuation.
+ */
+export const PARAKEET = {
+    id: "parakeet",
+    kind: "refine",
+    name: "Accurate finals",
+    folder: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+    release: "asr-models",
+    sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+    marker: "tokens.txt",
+    downloadMB: 488,
+};
+
+/** Optional extras for the local models, each switched on by a setting. */
+export const EXTRAS = [PUNCTUATION, PARAKEET];
+
+const CATALOG = [...MODELS, ...EXTRAS];
 
 export function modelDir(id) {
     const m = CATALOG.find(x => x.id === id);

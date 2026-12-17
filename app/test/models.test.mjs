@@ -24,7 +24,7 @@ before(async () => {
 after(() => server?.close());
 
 test("every model in the catalog has a checksum", () => {
-    for (const m of [...models.MODELS, models.PUNCTUATION]) assert.match(m.sha256, /^[0-9a-f]{64}$/, m.id);
+    for (const m of [...models.MODELS, ...models.EXTRAS]) assert.match(m.sha256, /^[0-9a-f]{64}$/, m.id);
 });
 
 test("a damaged model download is rejected and leaves nothing behind", async () => {

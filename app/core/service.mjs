@@ -109,7 +109,7 @@ export class CaptionService extends EventEmitter {
         try {
             const engine = config.engine === "deepgram"
                 ? createDeepgramEngine({ apiKey: config.deepgramKey, model: config.deepgramModel ?? "nova-3", language: config.language || "en", log: m => this.log(m) })
-                : await createSherpaEngine({ modelDir: config.modelDir, threads: config.threads ?? 2, punctuationDir: config.punctuationDir ?? null, log: m => this.log(m) });
+                : await createSherpaEngine({ modelDir: config.modelDir, threads: config.threads ?? 2, punctuationDir: config.punctuationDir ?? null, refineDir: config.refineDir ?? null, log: m => this.log(m) });
             // Stopped (or restarted) while the model was loading.
             if (this.state !== "starting" || this.engine) {
                 engine.close();

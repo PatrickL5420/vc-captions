@@ -21,11 +21,23 @@ It has two parts, released separately:
 
 1. Download `VoiceCaptions-Setup-….exe` from the latest **VoiceCaptions** release on the [Releases page](../../releases) and run it. It installs for your Windows account only, so it doesn't ask for admin rights. Node.js is included.
 2. VoiceCaptions opens in your browser. Choose how to recognize speech:
-   - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time.
+   - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time. See [Local models](#local-models) to pick one.
    - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit.
 3. Click **Start captions**, or use the **Transcribe** button in Discord. To check it works without Discord, click the microphone button at the top and talk.
 
 Start it again from the Start menu. VoiceCaptions runs in the background with an icon in the notification area (by the clock): click it to open the app, or right-click it to turn captions on or off or to quit. Its log is in `%APPDATA%\VoiceCaptions\logs`.
+
+### Local models
+
+| Model | Download | Notes |
+|---|---|---|
+| English | 310 MB | Streaming Zipformer. Accurate and light; the best choice for most PCs. |
+| English, small | 128 MB | For older or busy PCs. Makes more mistakes. |
+| English, best | 464 MB | NVIDIA Nemotron Speech Streaming 0.6B. The most accurate, but about four times the work for the CPU: on a 4-core 2.1 GHz CPU it keeps up with about two people talking at the same time (the English model handles four with room to spare). |
+
+**Accurate finals** (off by default) adds NVIDIA Parakeet TDT 0.6B v3, a 488 MB download. Captions still appear live from the model above; when someone finishes a sentence, Parakeet transcribes it again, with its own punctuation and capitals, and its version replaces the live one about a second later. It runs alongside the live model, so it needs a reasonably fast PC too. Hover over the switch for a reminder.
+
+Large models take a couple of minutes to unpack after they download. Nemotron and Parakeet are NVIDIA models; their licences are on their model cards ([Nemotron](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b), [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)).
 
 ### Updates
 
@@ -124,7 +136,7 @@ node server.mjs --engine sherpa
 DEEPGRAM_API_KEY=your_key node server.mjs --engine deepgram --language multi
 ```
 
-Options: `--port`, `--transcript <file>`, `--model <folder>`, `--punctuation <folder>`, `--threads`, `--deepgram-model`. See the top of `server.mjs`. Download a model for it with `./download-model.sh` (and the punctuation model with `./download-model.sh sherpa-onnx-online-punct-en-2024-08-06`).
+Options: `--port`, `--transcript <file>`, `--model <folder>`, `--punctuation <folder>`, `--refine <folder>` (Parakeet, for accurate finals), `--threads`, `--deepgram-model`. See the top of `server.mjs`. Download a model for it with `./download-model.sh` (and the punctuation model with `./download-model.sh sherpa-onnx-online-punct-en-2024-08-06`).
 
 To play WAV files as fake speakers talking at the same time in a fake call, start the app, then run:
 
@@ -152,7 +164,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - `app/app.mjs`, `app/ui/index.html`: the app and its page.
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
-- `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
+- `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation; accurate finals run Parakeet in a second one, `refine-worker.mjs`). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
 - `app/test/`: tests (`npm test`).
 - `installer/`: the Inno Setup script and the launcher (also shipped in each update, as `launcher/VoiceCaptions.cmd`), which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). The icon is in `app/assets/`.
 
@@ -160,7 +172,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **App:** runs the tests on Windows (two speakers at once through the local model, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
+- **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. The weekly run catches Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
 To release, raise the version and push to `main`:

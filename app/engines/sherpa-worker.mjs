@@ -1,10 +1,11 @@
 // Runs sherpa-onnx in a worker thread, so decoding several speakers never blocks the
 // app's page, the Discord connection or the session files.
 //
-// From the main thread: { op: "open" | "audio" | "end" | "close", id, pcm? } and
-//   { op: "punctuation", dir } (dir null turns punctuation off).
+// From the main thread: { op: "open" | "audio" | "end" | "close", id, pcm? },
+//   { op: "punctuation", dir } (dir null turns punctuation off) and
+//   { op: "keep-audio", on } (send each sentence's audio with its final, for a second pass).
 // To the main thread: { type: "ready", name }, { type: "error", message },
-//   { type: "result", id, text, final }, { type: "log", message }.
+//   { type: "result", id, text, final, audio? }, { type: "log", message }.
 import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
@@ -13,7 +14,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { SAMPLE_RATE } from "../protocol.mjs";
 
 const require = createRequire(import.meta.url);
-const send = msg => parentPort.postMessage(msg);
+const send = (msg, transfer) => parentPort.postMessage(msg, transfer);
 
 function pick(dir, pattern) {
     const files = readdirSync(dir).filter(f => pattern.test(f));
@@ -73,22 +74,39 @@ function setPunctuation(dir) {
     }
 }
 
-const streams = new Map(); // id -> { stream, lastText }
+const streams = new Map(); // id -> { stream, lastText, chunks, kept }
+let keepAudio = false;
+const MAX_KEPT = SAMPLE_RATE * 60; // a longer sentence keeps the streaming text
 
-function emit(id, text, final) {
-    send({ type: "result", id, text: final ? punctuate(text) : text, final });
+function emit(id, text, final, s) {
+    const msg = { type: "result", id, text: final ? punctuate(text) : text, final };
+    if (final && keepAudio && s.kept > 0 && s.kept <= MAX_KEPT) {
+        const audio = new Float32Array(s.kept);
+        let off = 0;
+        for (const c of s.chunks) { audio.set(c, off); off += c.length; }
+        msg.audio = audio.buffer;
+        send(msg, [audio.buffer]);
+    } else {
+        send(msg);
+    }
+}
+
+function resetSentence(s) {
+    recognizer.reset(s.stream);
+    s.lastText = "";
+    s.chunks = [];
+    s.kept = 0;
 }
 
 function decode(id, s) {
     while (recognizer.isReady(s.stream)) recognizer.decode(s.stream);
     const text = tidy(recognizer.getResult(s.stream).text ?? "");
     if (recognizer.isEndpoint(s.stream)) {
-        if (text) emit(id, text, true);
-        recognizer.reset(s.stream);
-        s.lastText = "";
+        if (text) emit(id, text, true, s);
+        resetSentence(s);
     } else if (text && text !== s.lastText) {
         s.lastText = text;
-        emit(id, text, false);
+        emit(id, text, false, s);
     }
 }
 
@@ -96,13 +114,14 @@ function handle(msg) {
     const s = streams.get(msg.id);
     switch (msg.op) {
         case "open":
-            if (!s) streams.set(msg.id, { stream: recognizer.createStream(), lastText: "" });
+            if (!s) streams.set(msg.id, { stream: recognizer.createStream(), lastText: "", chunks: [], kept: 0 });
             break;
         case "audio": {
             if (!s) break;
             const view = new Int16Array(msg.pcm);
             const samples = new Float32Array(view.length);
             for (let i = 0; i < view.length; i++) samples[i] = view[i] / 32768;
+            if (keepAudio && s.kept <= MAX_KEPT) { s.chunks.push(samples); s.kept += samples.length; }
             s.stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
             decode(msg.id, s);
             break;
@@ -113,9 +132,8 @@ function handle(msg) {
             s.stream.acceptWaveform({ samples: new Float32Array(SAMPLE_RATE * 0.5), sampleRate: SAMPLE_RATE });
             while (recognizer.isReady(s.stream)) recognizer.decode(s.stream);
             const text = tidy(recognizer.getResult(s.stream).text ?? "");
-            if (text) emit(msg.id, text, true);
-            recognizer.reset(s.stream);
-            s.lastText = "";
+            if (text) emit(msg.id, text, true, s);
+            resetSentence(s);
             break;
         }
         case "close":
@@ -123,6 +141,10 @@ function handle(msg) {
             break;
         case "punctuation":
             setPunctuation(msg.dir);
+            break;
+        case "keep-audio":
+            keepAudio = !!msg.on;
+            for (const st of streams.values()) { st.chunks = []; st.kept = 0; }
             break;
     }
 }
