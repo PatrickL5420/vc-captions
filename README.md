@@ -2,124 +2,131 @@
 
 Live captions for each person in a Discord voice call, labeled by who's speaking, with no bot in the channel.
 
-```
-Vesktop (Discord web voice code)
-  └─ VoiceCaptions plugin (renderer)
-       taps each person's MediaStream from MediaEngineStore → 16 kHz PCM, gated on speech
-  └─ native.ts (Electron main process)
-       forwards audio tagged with the Discord user ID over TCP 127.0.0.1:7317
-helper/server.mjs (Node)
-  └─ Deepgram (cloud) or sherpa-onnx (local), one stream per person
-  └─ captions come back with the same user ID → overlay in Discord
-```
+It has two parts, released separately:
+
+- **The plugin** runs inside Vesktop. It sends each person's voice, labeled with who they are, to the helper, and shows the captions over Discord.
+- **The helper** is a small app on your PC that turns speech into text, either on your PC or with Deepgram.
+
+![The helper app captioning two people](docs/helper-app.png)
 
 ## Requirements and limits
 
-- **Vesktop only** (or Discord in a browser with a Vencord build). The official desktop app plays voice through native code, so the per-person audio streams don't exist there. The plugin does nothing on it.
+- **Vesktop only** (or Discord in a browser with a Vencord build). The official Discord app plays voice through native code, so the per-person audio isn't available there.
 - People you've muted for yourself aren't captioned, because Discord stops sending you their audio.
 - Go Live (screen share) audio isn't captioned.
 - Client mods break Discord's Terms of Service. The plugin depends on Discord internals, so a Discord update can break it.
 - Tell people in the call that you're captioning them. With Deepgram, their voices are sent to Deepgram's servers.
 
-## 1. Run the helper
+## Install the helper (Windows)
 
-Needs Node 20 or newer.
+1. Download `VoiceCaptions-Helper-Windows-….zip` from the latest **Helper** release on the [Releases page](../../releases).
+2. Unzip it anywhere and double-click **Start VoiceCaptions.cmd**. The app opens in your browser. Node.js is included, so there's nothing else to install.
+3. Choose how to recognize speech:
+   - **On this PC:** free and private. Click **Download** on a model; the progress bar shows the download and unpack.
+   - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit.
+4. Click **Start captions**. To check it works without Discord, click **Test with my microphone** and talk.
+
+Keep the black window open while you use captions. Closing it quits the helper. Starting it again while it's running just reopens the app page.
+
+## Install the plugin (Vesktop)
+
+1. Download `vencord-with-voicecaptions-….zip` from the latest **Plugin** release and unzip it.
+2. In Vesktop, open **Settings**, go to **Vesktop Settings**, then **Developer Options**, and set **Vencord Location** to the unzipped folder.
+3. Restart Vesktop, then turn on **VoiceCaptions** under **Vencord**, **Plugins**.
+4. Join a voice call. The helper shows "Discord connected", and each person gets their own caption line in Discord and in the helper.
+
+### Plugin settings
+
+| Setting | What it does |
+|---|---|
+| Helper port | Must match the helper's port (7317 unless you changed it) |
+| Caption yourself | Opens a second capture of your mic. Skipped while you're muted. |
+| Speech threshold | Level that counts as speech. Raise it if noise gets captioned; lower it if quiet people are missed. |
+| Show interim | Shows words as they're recognized, before the sentence is final |
+| Position, font size, speakers shown, linger | How the caption box looks |
+
+## How it works
+
+```
+Vesktop (Discord's web voice code)
+  └─ VoiceCaptions plugin
+       reads each person's audio stream (labeled with their user ID) from MediaEngineStore,
+       converts it to 16 kHz and sends it only while they're talking
+  └─ native.ts (Electron main process)
+       forwards the audio over TCP to 127.0.0.1:7317
+Helper (Node.js)
+  └─ one speech-to-text stream per person: sherpa-onnx on this PC, or Deepgram
+  └─ captions go back to the plugin, labeled with the same user ID
+  └─ app page at http://127.0.0.1:7316 (only reachable from this PC)
+```
+
+## For developers
+
+### Run the helper from source
+
+Needs Node.js 20 or newer.
 
 ```bash
 cd helper
 npm install
+npm start
 ```
 
-**Deepgram** (most accurate; uses your sign-up credit):
+On Windows you can also double-click `helper/Start VoiceCaptions.cmd`, which installs dependencies the first time.
+
+There's also a version without a window, for scripts:
 
 ```bash
-DEEPGRAM_API_KEY=your_key node server.mjs --engine deepgram
-```
-
-Add `--language multi` for mixed languages, or a code such as `--language es`.
-
-**sherpa-onnx** (fully local, free):
-
-```bash
-./download-model.sh
 node server.mjs --engine sherpa
 ```
 
-The default model is English only. Other streaming models are listed at
-<https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-transducer/index.html>.
-Pass a downloaded one with `--model models/<folder>`.
+```bash
+DEEPGRAM_API_KEY=your_key node server.mjs --engine deepgram --language multi
+```
 
-**Useful options:**
-- `--transcript call.txt` appends every final line, labeled by name, to a file.
-- `--port 7317` changes the port. Set the same port in the plugin settings.
-- `--threads 4` gives sherpa more CPU if captions lag with many speakers.
+Options: `--port`, `--transcript <file>`, `--model <folder>`, `--threads`, `--deepgram-model`. See the top of `server.mjs`. Download a model for it with `./download-model.sh`.
 
-**Test without Discord.** In a second terminal, play WAV files as fake speakers who talk at the same time:
+To play WAV files as fake speakers talking at the same time, start the helper, then run:
 
 ```bash
 M=models/sherpa-onnx-streaming-zipformer-en-2023-06-26/test_wavs
 node test-client.mjs $M/0.wav $M/1.wav
 ```
 
-## 2. Install the plugin in Vesktop
-
-**Prebuilt (easiest):** download `vencord-with-voicecaptions` from the latest release, or from the latest successful run on the Actions tab. Unzip it and skip to "Then point Vesktop at your build" below.
-
-**From source:** user plugins have to be built into Vencord.
+### Build the plugin from source
 
 ```bash
 git clone https://github.com/Vendicated/Vencord
 cd Vencord
 pnpm install --frozen-lockfile
-```
-
-```bash
 mkdir -p src/userplugins
 cp -r /path/to/vc-captions/plugin/voiceCaptions src/userplugins/
 pnpm build
 ```
 
-Then point Vesktop at your build:
-1. Open Vesktop settings and find the Vencord Location setting (under Developer Options).
-2. Choose the `dist` folder of your Vencord clone.
-3. Restart Vesktop.
-4. Turn on **VoiceCaptions** under Vencord → Plugins.
+Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
-Start the helper before joining a call. If the plugin can't reach the helper, a note appears in the caption area.
+### Files
 
-## Plugin settings
+- `plugin/voiceCaptions/`: the plugin. `index.ts` finds each person's stream and shows captions, `audio.ts` captures and converts audio, `overlay.ts` draws the caption box, `native.ts` is the bridge to the helper.
+- `helper/app.mjs`, `helper/ui/index.html`: the helper app and its page.
+- `helper/server.mjs`: the helper without a window.
+- `helper/core/`: shared parts. `service.mjs` runs speech-to-text per speaker, `models.mjs` downloads and unpacks models, `settings.mjs` stores settings in `settings.json`.
+- `helper/engines/`: Deepgram and sherpa-onnx. Each needs only `createSession(userId, emit)`, so adding another is straightforward.
+- `helper/test/`: tests (`npm test`).
 
-| Setting | What it does |
-|---|---|
-| Helper port | Must match the helper's `--port` |
-| Caption yourself | Opens a second capture of your mic. Skipped while you're muted. |
-| Speech threshold | dBFS level that counts as speech. Raise it if noise gets captioned; lower it if quiet people are missed. |
-| Show interim | Shows words as they're recognized, before the sentence is final |
-| Position, font size, speakers shown, linger | How the caption box looks |
-
-## Files
-
-- `plugin/voiceCaptions/index.ts`: finds each person's stream, manages taps, shows captions.
-- `plugin/voiceCaptions/audio.ts`: AudioWorklet tap (ScriptProcessor fallback), downsampling to 16 kHz, speech gate.
-- `plugin/voiceCaptions/overlay.ts`: caption box.
-- `plugin/voiceCaptions/native.ts`: TCP bridge in Electron's main process. Using it avoids Discord's Content Security Policy.
-- `helper/server.mjs`, `helper/protocol.mjs`: helper server and wire format.
-- `helper/engines/deepgram.mjs`, `helper/engines/sherpa.mjs`: speech-to-text engines. Each needs only `createSession(userId, emit)`, so adding another engine is straightforward.
-- `helper/test-client.mjs`: fake plugin for testing.
-- `helper/test/helper.test.mjs`: end-to-end tests (`npm test`).
-
-## Continuous integration
+### CI and releases
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **Helper tests** on Windows. Two fake speakers talking at once go through the local model, plus a mock Deepgram server.
-- **Plugin build:** clones the latest Vencord, adds the plugin, type-checks, builds, and uploads the build as an artifact. The weekly run catches Vencord changes that break the plugin. You can build against a specific Vencord version from the Actions tab ("Run workflow").
-- **Releases:** create a release on GitHub (Releases → Draft a new release, new tag such as `v0.1.0`, Publish). CI then attaches the prebuilt Vencord and a helper zip to it. Pushing a `v*` tag works too.
+- **Helper:** runs the tests on Windows (two speakers at once through the local model, the app page and its security checks, the microphone test, and a mock Deepgram), then packages the Windows app with Node.js included.
+- **Plugin:** builds the plugin into the latest Vencord and checks it's included. The weekly run catches Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
-Run the helper tests locally with `cd helper && ./download-model.sh && npm test`.
+To release, create a release on GitHub with a tag that says which part it is. CI attaches the files:
 
-## Ideas for later
+| Tag | Release contains |
+|---|---|
+| `plugin-v0.2.0` | `vencord-with-voicecaptions-v0.2.0.zip` |
+| `helper-v0.2.0` | `VoiceCaptions-Helper-Windows-v0.2.0.zip` |
 
-- Use Discord's own speaking indicators instead of the energy gate, to ignore noise from people who aren't talking.
-- Batch sherpa decoding across speakers (`recognizer.decodeStreams`) for lower CPU use with many people.
-- Send captions to a text channel, or save per-call transcripts named after the channel.
+Pushing the tag yourself works too.

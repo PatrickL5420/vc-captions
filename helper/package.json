@@ -1,21 +1,23 @@
 {
   "name": "vc-captions-helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Local speech-to-text helper for the VoiceCaptions Vencord plugin (Deepgram or sherpa-onnx).",
+  "description": "Speech-to-text helper for the VoiceCaptions Vencord plugin (Deepgram or on-device sherpa-onnx), with a small local app.",
   "type": "module",
-  "main": "server.mjs",
+  "main": "app.mjs",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node app.mjs",
+    "cli": "node server.mjs",
     "deepgram": "node server.mjs --engine deepgram",
     "sherpa": "node server.mjs --engine sherpa",
     "test-client": "node test-client.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "unbzip2-stream": "^1.4.3",
     "ws": "^8.18.0"
   },
   "optionalDependencies": {
