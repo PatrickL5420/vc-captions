@@ -122,11 +122,11 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - **Helper:** runs the tests on Windows (two speakers at once through the local model, the app page and its security checks, the microphone test, and a mock Deepgram), then packages the Windows app with Node.js included.
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. The weekly run catches Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
-To release, create a release on GitHub with a tag that says which part it is. CI attaches the files:
+To release, raise the version and push to `main`:
 
-| Tag | Release contains |
-|---|---|
-| `plugin-v0.2.0` | `vencord-with-voicecaptions-v0.2.0.zip` |
-| `helper-v0.2.0` | `VoiceCaptions-Helper-Windows-v0.2.0.zip` |
+| Part | Version lives in | Tag | Release contains |
+|---|---|---|---|
+| Plugin | `plugin/package.json` | `plugin-v0.2.0` | `vencord-with-voicecaptions-v0.2.0.zip` |
+| Helper | `helper/package.json` | `helper-v0.2.0` | `VoiceCaptions-Helper-Windows-v0.2.0.zip` |
 
-Pushing the tag yourself works too.
+After the tests and builds pass, CI publishes a release for each part whose version has none yet, with notes generated from the commits. Pushes that don't change a version publish nothing. Creating a release by hand with one of these tags also works; CI attaches the file.

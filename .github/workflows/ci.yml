@@ -1,9 +1,10 @@
 name: CI
 
 # The plugin and the helper are released separately:
-#   plugin-v1.2.3  -> Vencord build with the plugin
-#   helper-v1.2.3  -> Windows helper app (Node.js bundled)
-# Create the release on GitHub (or push the tag) and CI attaches the files.
+#   plugin-v1.2.3  -> Vencord build with the plugin   (version in plugin/package.json)
+#   helper-v1.2.3  -> Windows helper app, Node.js bundled   (version in helper/package.json)
+# To release, raise the version and push to main. CI publishes any version
+# that has no release yet.
 
 on:
   push:
@@ -161,56 +162,68 @@ jobs:
             vencord/dist/*
             !vencord/dist/*.map
 
-  release-plugin:
-    name: Attach plugin to release
-    if: startsWith(github.ref, 'refs/tags/plugin-v') && (github.event_name == 'push' || github.event_name == 'release')
-    needs: plugin
+  release:
+    name: Publish releases
+    # On main: release each part whose version (helper/package.json, plugin/package.json)
+    # has no release yet. For a plugin-v*/helper-v* tag or a release made on GitHub:
+    # attach the files to that release.
+    needs: [helper, plugin]
+    if: >-
+      !cancelled() && !failure() &&
+      (github.event_name == 'push' || github.event_name == 'release') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/plugin-v') || startsWith(github.ref, 'refs/tags/helper-v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
-          name: vencord-with-voicecaptions
-          path: vencord-dist
+          path: artifacts
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
         run: |
-          file="vencord-with-voicecaptions-${TAG#plugin-}.zip"
-          (cd vencord-dist && zip -qr "../$file" .)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$file" --clobber
-          else
-            gh release create "$TAG" --title "Plugin ${TAG#plugin-}" --generate-notes "$file"
-          fi
+          set -euo pipefail
 
-  release-helper:
-    name: Attach helper to release
-    if: startsWith(github.ref, 'refs/tags/helper-v') && (github.event_name == 'push' || github.event_name == 'release')
-    needs: helper
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: voicecaptions-helper-windows
-          path: VoiceCaptions-Helper
+          package() { # part version -> zip file name
+            if [ "$1" = helper ]; then
+              file="VoiceCaptions-Helper-Windows-$2.zip"
+              # Unzips to a folder named VoiceCaptions-Helper.
+              [ -d VoiceCaptions-Helper ] || cp -r artifacts/voicecaptions-helper-windows VoiceCaptions-Helper
+              zip -qr "$file" VoiceCaptions-Helper
+            else
+              file="vencord-with-voicecaptions-$2.zip"
+              (cd artifacts/vencord-with-voicecaptions && zip -qr "../../$file" .)
+            fi
+            echo "$file"
+          }
 
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          file="VoiceCaptions-Helper-Windows-${TAG#helper-}.zip"
-          zip -qr "$file" VoiceCaptions-Helper
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$file" --clobber
+          title() { [ "$1" = helper ] && echo "Helper $2" || echo "Plugin $2"; }
+
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            for part in helper plugin; do
+              version="v$(jq -r .version "$part/package.json")"
+              tag="$part-$version"
+              if gh release view "$tag" >/dev/null 2>&1; then
+                echo "$tag is already released."
+                continue
+              fi
+              file=$(package "$part" "$version")
+              gh release create "$tag" --target "$GITHUB_SHA" --title "$(title "$part" "$version")" --generate-notes "$file"
+              echo "Released $tag"
+            done
           else
-            gh release create "$TAG" --title "Helper ${TAG#helper-}" --generate-notes "$file"
+            tag="$GITHUB_REF_NAME"
+            part="${tag%%-*}"
+            version="${tag#*-}"
+            file=$(package "$part" "$version")
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "$file" --clobber
+            else
+              gh release create "$tag" --title "$(title "$part" "$version")" --generate-notes "$file"
+            fi
           fi
