@@ -262,6 +262,28 @@ jobs:
             vencord/dist/*
             !vencord/dist/*.map
 
+      # Vencord's own patch tester: loads Discord's web app (no login needed), loads every
+      # chunk and reports patches that no longer match. Fails only on VoiceCaptions' own
+      # patches, finds or start-up, not on other plugins'.
+      - name: Check the plugin's patches against live Discord
+        working-directory: vencord
+        run: |
+          pnpm buildReporter
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          esbuild scripts/generateReport.ts > dist/report.mjs
+          CHROMIUM_BIN=/usr/bin/google-chrome node dist/report.mjs > report.md || true
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          grep -q "^## Bad Patches" report.md || { echo "the reporter didn't finish"; cat report.md; exit 1; }
+          section() { sed -n "/^## $1/,/^## /p" report.md; }
+          bad=$( (section "Bad Patches"; section "Bad Starts") | grep -E "^- VoiceCaptions" || true)
+          finds=$(section "Bad Webpack Finds" | grep -E "HEADER_BAR_BADGE_BOTTOM|positionKeyStemOverride" || true)
+          if [ -n "$bad$finds" ]; then
+            echo "VoiceCaptions no longer fits Discord's current code:"
+            section "Bad Patches"; section "Bad Webpack Finds"; section "Bad Starts"
+            exit 1
+          fi
+          echo "All VoiceCaptions patches apply to Discord's current web app."
+
   release:
     name: Publish releases
     # On main: release each part whose version (app/package.json, plugin/package.json)

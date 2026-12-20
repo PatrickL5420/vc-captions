@@ -82,7 +82,16 @@ Turn off **Save sessions** to keep nothing. Uninstalling VoiceCaptions leaves `%
 
 ### The Transcribe button
 
-The plugin adds a **Transcribe** button next to Mute and Deafen at the bottom left of Discord. Click it to turn captions on: if the VoiceCaptions app isn't running, it starts it in the background first, without opening a window. The icon turns green while captions are on; click it again to turn them off. If you installed the app somewhere other than the default folder, set **App path** in the plugin settings to your `VoiceCaptions.cmd`.
+The plugin adds a **Transcribe** button between Mute and Deafen at the bottom left of Discord. Click it to turn captions on: if the VoiceCaptions app isn't running, it starts it in the background first, without opening a window. The icon turns green while captions are on; click it again to turn them off. If you installed the app somewhere other than the default folder, set **App path** in the plugin settings to your `VoiceCaptions.cmd`.
+
+### Where captions show up
+
+- **Caption box:** floats over Discord with each person's avatar, their name in their server role colour, and a green ring while they talk. It uses Discord's theme colours (dark, light or custom) and follows Discord's font scaling. Each person gets at most two lines, newest words last; words still being recognised are fainter.
+- **Call tiles:** in the call view (and the pop-out call), each person's words appear on their tile. The caption box hides while tiles are on screen.
+- **Voice channel list:** under each person's name in the channel list, a faded line of their latest words, so you can follow the call while reading a text channel.
+- **Transcript:** while you're in a call, a **Transcript** button appears in Discord's title bar (top right). It opens a panel with everything said in this call so far, styled like chat, with search and copy. **Open app** goes to the VoiceCaptions app for older calls.
+
+If you're in a call and the VoiceCaptions app isn't running, a notification offers **Start captions** (once per Discord session). If the app stops while captions are on, Discord shows a message.
 
 ### Plugin settings
 
@@ -94,7 +103,9 @@ The plugin adds a **Transcribe** button next to Mute and Deafen at the bottom le
 | Caption yourself | Opens a second capture of your mic. Skipped while you're muted. |
 | Speech threshold | Level that counts as speech. Raise it if noise gets captioned; lower it if quiet people are missed. |
 | Show interim | Shows words as they're recognized, before the sentence is final |
-| Position, font size, speakers shown, linger | How the caption box looks |
+| Tile captions | Shows captions on each person's tile in the call view |
+| List captions | Shows each person's latest words under their name in the voice channel list |
+| Position, font size, speakers shown, linger | How the caption box looks; linger also applies to tiles and the list |
 
 ## How it works
 
@@ -160,7 +171,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 ### Files
 
-- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `overlay.ts` draws the caption box, `native.ts` is the bridge to the app and starts it.
+- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles and in the voice channel list, `panel.tsx` the Transcript button and panel, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
 - `app/app.mjs`, `app/ui/index.html`: the app and its page.
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
@@ -173,7 +184,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
 - **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
-- **Plugin:** builds the plugin into the latest Vencord and checks it's included. The weekly run catches Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
+- **Plugin:** builds the plugin into the latest Vencord and checks it's included. Then it runs Vencord's own patch tester, which loads Discord's current web app and checks that each of the plugin's hooks into Discord still matches. The weekly run catches Discord and Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
 To release, raise the version and push to `main`:
 

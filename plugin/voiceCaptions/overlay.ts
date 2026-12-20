@@ -1,7 +1,11 @@
 /*
- * VoiceCaptions: on-screen caption box (plain DOM, no Discord components).
+ * VoiceCaptions: the floating caption box. Plain DOM drawn from the caption store, styled
+ * with Discord's own theme variables (styles.css) so it follows dark, light and custom
+ * themes and Discord's font scaling.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
+import { captions, Speaker } from "./captions";
 
 export interface OverlayOptions {
     position: "bottom" | "top";
@@ -13,117 +17,144 @@ export interface OverlayOptions {
 
 interface Line {
     el: HTMLDivElement;
-    name: HTMLSpanElement;
+    avatar: HTMLImageElement;
+    initials: HTMLDivElement;
+    avatarUrl: string;
+    name: HTMLDivElement;
     final: HTMLSpanElement;
-    interim: HTMLSpanElement;
-    finalText: string;
-    updated: number;
+    stable: HTMLSpanElement;
+    unstable: HTMLSpanElement;
+    leaving: boolean;
 }
 
-const MAX_CHARS = 220;
+const FADE_MS = 250;
+
+function initialsOf(name: string) {
+    return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase() || "?";
+}
 
 export class CaptionOverlay {
     private root: HTMLDivElement;
-    private status: HTMLDivElement;
     private lines = new Map<string, Line>();
     private timer: ReturnType<typeof setInterval>;
+    private unsubscribe: () => void;
+    /** Hidden while captions show on call tiles instead. */
+    private suppressed = false;
 
     constructor(private opts: () => OverlayOptions) {
         this.root = document.createElement("div");
-        this.root.id = "vc-captions-overlay";
-        Object.assign(this.root.style, {
-            position: "fixed",
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: "10000",
-            maxWidth: "min(900px, 80vw)",
-            pointerEvents: "none",
-            display: "flex",
-            flexDirection: "column",
-            gap: "4px",
-            fontFamily: "var(--font-primary, sans-serif)",
-        } satisfies Partial<CSSStyleDeclaration>);
-        this.status = document.createElement("div");
-        Object.assign(this.status.style, { fontSize: "12px", opacity: "0.7", color: "#fff", textAlign: "center", textShadow: "0 1px 2px #000" });
-        this.root.appendChild(this.status);
+        this.root.className = "vc-captions-overlay";
+        this.root.setAttribute("aria-live", "polite");
         document.body.appendChild(this.root);
-        this.applyLayout();
-        this.timer = setInterval(() => this.expire(), 1000);
+        this.unsubscribe = captions.subscribe(() => this.render());
+        this.timer = setInterval(() => this.render(), 1000);
+        this.render();
     }
 
-    private applyLayout() {
-        const { position } = this.opts();
-        this.root.style.top = position === "top" ? "48px" : "";
-        this.root.style.bottom = position === "bottom" ? "96px" : "";
+    setSuppressed(on: boolean) {
+        if (this.suppressed === on) return;
+        this.suppressed = on;
+        this.render();
     }
 
-    setStatus(text: string) {
-        this.status.textContent = text;
-        this.status.style.display = text ? "" : "none";
-    }
-
-    caption(userId: string, name: string, text: string, isFinal: boolean) {
+    private render() {
         const opts = this.opts();
-        this.applyLayout();
-        let line = this.lines.get(userId);
-        if (!line) {
-            line = this.createLine();
-            this.lines.set(userId, line);
-        }
-        line.name.textContent = `${name}: `;
-        if (isFinal) {
-            line.finalText = `${line.finalText} ${text}`.trim();
-            if (line.finalText.length > MAX_CHARS) line.finalText = "…" + line.finalText.slice(-MAX_CHARS);
-            line.interim.textContent = "";
-        } else if (opts.showInterim) {
-            line.interim.textContent = ` ${text}`;
-        }
-        line.final.textContent = line.finalText;
-        line.updated = Date.now();
-        line.el.style.fontSize = `${opts.fontSize}px`;
-        // Most recent speaker goes last (closest to the call controls).
-        this.root.appendChild(line.el);
+        this.root.dataset.position = opts.position;
+        this.root.style.fontSize = `${opts.fontSize / 16}rem`;
+        this.root.hidden = this.suppressed;
 
-        while (this.lines.size > opts.maxSpeakers) {
-            const [oldest] = [...this.lines.entries()].sort((a, b) => a[1].updated - b[1].updated);
-            this.remove(oldest[0]);
+        const cutoff = Date.now() - opts.lingerSeconds * 1000;
+        const visible = [...captions.speakers.values()]
+            .filter(s => (s.finals.length || (opts.showInterim && s.interim)) && (s.updated >= cutoff || s.interim))
+            .sort((a, b) => a.updated - b.updated)
+            .slice(-opts.maxSpeakers);
+        const ids = new Set(visible.map(s => s.userId));
+
+        for (const [id, line] of this.lines) if (!ids.has(id)) this.leave(id, line);
+        for (const s of visible) this.draw(s, opts);
+    }
+
+    private draw(s: Speaker, opts: OverlayOptions) {
+        let line = this.lines.get(s.userId);
+        if (!line || line.leaving) {
+            line?.el.remove();
+            line = this.createLine();
+            this.lines.set(s.userId, line);
         }
+        line.el.classList.toggle("vc-captions-speaking", captions.isSpeaking(s.userId));
+        line.name.textContent = s.name;
+        line.name.style.color = s.color ?? "";
+        line.initials.textContent = initialsOf(s.name);
+        if (s.avatar) {
+            // A new URL gets a fresh try; a failed one stays on initials.
+            if (line.avatarUrl !== s.avatar) {
+                line.avatarUrl = s.avatar;
+                line.avatar.src = s.avatar;
+                line.avatar.hidden = false;
+                line.initials.hidden = true;
+            }
+        } else {
+            line.avatar.hidden = true;
+            line.initials.hidden = false;
+        }
+        line.final.textContent = s.finals.slice(-3).join(" ");
+        const interim = opts.showInterim ? s.interim : "";
+        const stable = opts.showInterim ? s.stableInterim : "";
+        const rest = interim.slice(stable.length).trim();
+        line.stable.textContent = stable ? ` ${stable}` : "";
+        line.unstable.textContent = rest ? ` ${rest}` : "";
+        // Most recent speaker last (closest to the call controls when at the bottom).
+        if (this.root.lastElementChild !== line.el) this.root.appendChild(line.el);
     }
 
     private createLine(): Line {
         const el = document.createElement("div");
-        Object.assign(el.style, {
-            background: "rgba(0, 0, 0, 0.75)",
-            color: "#fff",
-            padding: "4px 10px",
-            borderRadius: "6px",
-            lineHeight: "1.35",
-        });
-        const name = document.createElement("span");
-        name.style.fontWeight = "700";
+        el.className = "vc-captions-line";
+        const pic = document.createElement("div");
+        pic.className = "vc-captions-avatar";
+        const avatar = document.createElement("img");
+        avatar.alt = "";
+        avatar.draggable = false;
+        avatar.addEventListener("error", () => { avatar.hidden = true; initials.hidden = false; });
+        const initials = document.createElement("div");
+        initials.className = "vc-captions-initials";
+        pic.append(avatar, initials);
+        const body = document.createElement("div");
+        body.className = "vc-captions-body";
+        const name = document.createElement("div");
+        name.className = "vc-captions-name";
+        const text = document.createElement("div");
+        text.className = "vc-captions-text";
+        const inner = document.createElement("div");
         const final = document.createElement("span");
-        const interim = document.createElement("span");
-        interim.style.opacity = "0.65";
-        el.append(name, final, interim);
-        return { el, name, final, interim, finalText: "", updated: Date.now() };
+        const stable = document.createElement("span");
+        stable.className = "vc-captions-interim";
+        const unstable = document.createElement("span");
+        unstable.className = "vc-captions-interim vc-captions-unstable";
+        inner.append(final, stable, unstable);
+        text.append(inner);
+        body.append(name, text);
+        el.append(pic, body);
+        return { el, avatar, initials, avatarUrl: "", name, final, stable, unstable, leaving: false };
     }
 
-    private remove(userId: string) {
-        this.lines.get(userId)?.el.remove();
-        this.lines.delete(userId);
-    }
-
-    private expire() {
-        const cutoff = Date.now() - this.opts().lingerSeconds * 1000;
-        for (const [id, line] of this.lines) if (line.updated < cutoff) this.remove(id);
+    private leave(id: string, line: Line) {
+        if (line.leaving) return;
+        line.leaving = true;
+        line.el.classList.add("vc-captions-leaving");
+        setTimeout(() => {
+            line.el.remove();
+            if (this.lines.get(id) === line) this.lines.delete(id);
+        }, FADE_MS);
     }
 
     clear() {
-        for (const id of [...this.lines.keys()]) this.remove(id);
+        captions.clearLive();
     }
 
     destroy() {
         clearInterval(this.timer);
+        this.unsubscribe();
         this.root.remove();
         this.lines.clear();
     }

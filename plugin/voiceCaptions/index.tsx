@@ -11,7 +11,11 @@
  *     captions come back labeled with the same user ID.
  */
 
+import "./styles.css";
+
+import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType, PluginNative } from "@utils/types";
@@ -19,7 +23,10 @@ import { findComponentByCodeLazy } from "@webpack";
 import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState } from "@webpack/common";
 
 import { GateOptions, SpeakerTap } from "./audio";
+import { captions, Who } from "./captions";
 import { CaptionOverlay } from "./overlay";
+import { configureInline, onTilesChanged, TileCaption, VoiceUserCaption } from "./inline";
+import { setPanelOpen, TranscriptButton } from "./panel";
 
 const Native = VencordNative.pluginHelpers.VoiceCaptions as PluginNative<typeof import("./native")>;
 const logger = new Logger("VoiceCaptions");
@@ -55,6 +62,16 @@ const settings = definePluginSettings({
     showInterim: {
         type: OptionType.BOOLEAN,
         description: "Show words as they're recognized, before the sentence is final",
+        default: true,
+    },
+    tileCaptions: {
+        type: OptionType.BOOLEAN,
+        description: "Show captions on each person's tile in the call view (the floating box hides while tiles are on screen)",
+        default: true,
+    },
+    listCaptions: {
+        type: OptionType.BOOLEAN,
+        description: "Show each person's latest words under their name in the voice channel list",
         default: true,
     },
     position: {
@@ -103,6 +120,7 @@ let ctx: AudioContext | null = null;
 let overlay: CaptionOverlay | null = null;
 let scanTimer: ReturnType<typeof setInterval> | undefined;
 let drainTimer: ReturnType<typeof setInterval> | undefined;
+let stopTilesWatch: (() => void) | undefined;
 let lastConnectAttempt = 0;
 let appConnected = false;
 /** The app tells us whether captions are on; audio is only captured and sent while they are. */
@@ -137,6 +155,27 @@ function displayName(userId: string) {
     const guildId = channelId ? ChannelStore.getChannel(channelId)?.guild_id : undefined;
     const nick = guildId ? GuildMemberStore.getNick(guildId, userId) : null;
     return nick || user?.globalName || user?.username || userId;
+}
+
+/** Role colour in the call's server, like names in chat. */
+function roleColor(userId: string) {
+    try {
+        const channelId = SelectedChannelStore.getVoiceChannelId();
+        const guildId = channelId ? ChannelStore.getChannel(channelId)?.guild_id : null;
+        return guildId ? GuildMemberStore.getMember(guildId, userId)?.colorString ?? null : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Name, role colour and avatar, looked up at most every few seconds per person. */
+const whoCache = new Map<string, { at: number; who: Who; }>();
+function who(userId: string): Who {
+    const hit = whoCache.get(userId);
+    if (hit && Date.now() - hit.at < 5000) return hit.who;
+    const value = { name: displayName(userId), color: roleColor(userId), avatar: avatarUrl(userId) };
+    whoCache.set(userId, { at: Date.now(), who: value });
+    return value;
 }
 
 /** The speaker's avatar (their server avatar if they have one), for the app's transcript. */
@@ -186,6 +225,7 @@ function startTap(key: string, userId: string, stream: MediaStream, track: Media
     const tap = new SpeakerTap(ctx, stream, track, gateOptions, {
         onAudio: pcm => {
             if (!appConnected) return;
+            captions.speaking(userId, who(userId));
             if (!namesSent.has(userId)) {
                 namesSent.add(userId);
                 void Native.sendControl({ type: "name", userId, name: displayName(userId), avatar: avatarUrl(userId) });
@@ -286,7 +326,15 @@ function scan() {
         if (!taps.has(key)) startTap(key, want.userId, want.stream, want.track);
     }
 
-    if (!inCall) overlay?.clear();
+    if (!inCall) captions.clearLive();
+    // A new call starts a new transcript.
+    const callId = SelectedChannelStore.getVoiceChannelId() ?? null;
+    if (callId && callId !== lastCallId) {
+        captions.clearTranscript();
+        whoCache.clear();
+    }
+    if (callId) lastCallId = callId;
+    checkNotRunning(inCall);
     if (ctx?.state === "suspended" && taps.size) void ctx.resume();
 }
 
@@ -310,15 +358,18 @@ async function drain() {
         lastVoiceKey = undefined;
         if (pendingStart) void Native.sendControl({ type: "set-captions", on: true });
     }
+    if (!connected && captionsOn && appConnected) {
+        captions.clearLive();
+        showToast({ text: "Lost connection to VoiceCaptions. Captions stopped.", variant: "critical" });
+    }
     if (!connected) captionsOn = false;
     appConnected = connected;
-    overlay?.setStatus(connected ? "" : `VoiceCaptions app isn't running (port ${settings.store.appPort}${lastError ? `, ${lastError}` : ""})`);
-    if (!connected && !SelectedChannelStore.getVoiceChannelId()) overlay?.setStatus("");
+    lastAppError = lastError ?? "";
 
     for (const raw of messages as AppMessage[]) {
         if (raw.type === "captions") {
             captionsOn = !!raw.on;
-            if (!captionsOn) overlay?.clear();
+            if (!captionsOn) captions.clearLive();
             if (pendingStart && captionsOn) {
                 pendingStart = 0;
                 notify();
@@ -328,12 +379,41 @@ async function drain() {
                 showToast({ text: `VoiceCaptions: ${raw.error || "captions couldn't start"}`, variant: "critical" });
             }
         } else if (raw.type === "caption" && raw.userId && raw.text) {
-            overlay?.caption(raw.userId, displayName(raw.userId), raw.text, !!raw.final);
+            captions.caption(raw.userId, who(raw.userId), raw.text, !!raw.final);
         } else if (raw.type === "error") {
             logger.error("VoiceCaptions app:", raw.message);
         }
     }
     if (`${appConnected}${captionsOn}` !== before) notify();
+}
+
+/* Telling you when the app isn't running, once per Discord session, while you're in a call. */
+
+let lastCallId: string | null = null;
+let lastAppError = "";
+let notRunningSince = 0;
+let notifiedNotRunning = false;
+
+function checkNotRunning(inCall: boolean) {
+    if (appConnected || !inCall || pendingStart || notifiedNotRunning || !settings.store.showButton) {
+        notRunningSince = 0;
+        return;
+    }
+    notRunningSince ||= Date.now();
+    if (Date.now() - notRunningSince < 5000) return;
+    notifiedNotRunning = true;
+    showNotification({
+        title: "VoiceCaptions isn't running",
+        body: "Start it to get captions in this call.",
+        richBody: (
+            <div className="vc-captions-notice">
+                <span>Start it to get captions in this call.{lastAppError ? ` (${lastAppError})` : ""}</span>
+                <Button size="small" onClick={() => void toggleTranscribe()}>Start captions</Button>
+            </div>
+        ),
+        onClick: () => void toggleTranscribe(),
+        noPersist: true,
+    });
 }
 
 /* The Transcribe button, next to Mute and Deafen. */
@@ -409,16 +489,60 @@ export default definePlugin({
             // The account panel at the bottom left, where Mute and Deafen are.
             find: "#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}",
             replacement: {
-                // Tolerates buttons other plugins (e.g. GameActivityToggle) put in the same spot.
-                match: /children:\[(?=(?:\$self\.\w+\(arguments\[0\]\),)*.{0,25}?accountContainerRef)/,
-                replace: "children:[$self.TranscribeButton(arguments[0]),"
+                // Between Mute and Deafen. GameActivityToggle inserts before Mute and needs
+                // nothing between the row's start and Mute, so anchoring on Deafen keeps both working.
+                match: /\(0,\i\.jsx\)\(\i,\{selfDeaf:/,
+                replace: "$self.TranscribeButton(arguments[0]),$&"
+            }
+        },
+        {
+            // Discord's title bar: the Transcript button joins the buttons on the right.
+            // Inserts into the children list, so it works alongside VencordToolbox's patch here.
+            find: '?"BACK_FORWARD_NAVIGATION":',
+            replacement: {
+                match: /(?<=trailing:.{0,120}?\{children:\[)/,
+                replace: "$self.TranscriptButton(),"
+            }
+        },
+        {
+            // Each tile in the call view (and the pop-out call): captions under the person.
+            // VoiceBackground (usrbg) patches the start of this function; this adds a child.
+            find: '"data-selenium-video-tile":',
+            replacement: {
+                match: /("data-selenium-video-tile":(\i),"data-call-tile":"",children:)(\i)(?=\})/,
+                replace: "$1[$3,$self.TileCaption($2)]"
+            }
+        },
+        {
+            // A person's row in the voice channel list: their latest words under the name.
+            find: '("VoiceUser")',
+            replacement: {
+                match: /(?<=focusProps:\{offset:\{right:4\}\},children:\(0,\i\.jsxs\)\("div",\{.{0,80}?children:\[)/,
+                replace: "$self.VoiceUserCaption(arguments[0]),"
             }
         }
     ],
 
     TranscribeButton: ErrorBoundary.wrap(TranscribeButton, { noop: true }),
 
+    TileCaption(userId: unknown) {
+        if (!running || typeof userId !== "string") return null;
+        return <TileCaption key="vc-captions" userId={userId} />;
+    },
+
+    VoiceUserCaption(props: { user?: { id: string; }; collapsed?: boolean; isOverlay?: boolean; }) {
+        if (!running) return null;
+        return <VoiceUserCaption key="vc-captions" user={props?.user} collapsed={props?.collapsed} isOverlay={props?.isOverlay} />;
+    },
+
+    TranscriptButton() {
+        if (!running) return null;
+        return <TranscriptButton onOpenApp={() => void VencordNative.native.openExternal("http://127.0.0.1:7316/")} />;
+    },
+
     start() {
+        // Vencord's patch tester (reporter) runs every plugin on the web, without native.ts.
+        if (IS_REPORTER || !Native) return;
         if (IS_DISCORD_DESKTOP) {
             logger.warn("The official desktop app plays voice natively, so per-user streams aren't available. Use Vesktop.");
             return;
@@ -438,11 +562,18 @@ export default definePlugin({
             lingerSeconds: settings.store.lingerSeconds,
             showInterim: settings.store.showInterim,
         }));
+        configureInline({
+            linger: () => settings.store.lingerSeconds * 1000,
+            tiles: () => settings.store.tileCaptions,
+            list: () => settings.store.listCaptions,
+        });
+        stopTilesWatch = onTilesChanged(n => overlay?.setSuppressed(n > 0));
         scanTimer = setInterval(scan, 1000);
         drainTimer = setInterval(() => void drain().catch(e => logger.error("drain failed", e)), 150);
     },
 
     stop() {
+        if (!running) return;
         running = false;
         clearInterval(scanTimer);
         clearInterval(drainTimer);
@@ -455,6 +586,11 @@ export default definePlugin({
         notify();
         lastVoiceKey = undefined;
         namesSent.clear();
+        whoCache.clear();
+        captions.clearLive();
+        notRunningSince = 0;
+        setPanelOpen(false);
+        stopTilesWatch?.();
         overlay?.destroy();
         overlay = null;
         void ctx?.close();
