@@ -4,10 +4,10 @@ Live captions for each person in a Discord voice call, labeled by who's speaking
 
 It has two parts, released separately:
 
-- **The VoiceCaptions app** runs on your PC. It turns speech into text, either on your PC or with Deepgram, and saves each call as a session you can search later.
-- **The plugin** runs inside Vesktop. It sends each person's voice, labeled with who they are (name and avatar), to the app, shows the captions over Discord, and adds a **Transcribe** button next to Mute and Deafen.
+- **The plugin** runs inside Vesktop and is everything you see: captions over Discord, on call tiles and in the voice channel list, a **Transcribe** button next to Mute, a panel with the live transcript and past calls, and all the settings.
+- **The VoiceCaptions app** runs in the background on your PC, with a tray icon and no window. It turns speech into text, either on your PC or with Deepgram, and saves each call as a session.
 
-![The VoiceCaptions app captioning a call](docs/app.png)
+The two are released separately. From 1.0, the app needs plugin 0.6 or newer; an installed app won't update to 1.0 until your plugin is new enough.
 
 ## Requirements and limits
 
@@ -25,9 +25,9 @@ It has two parts, released separately:
    - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit. The key stays in the app on your PC; Discord only ever sees its last four characters.
 3. Use the **Transcribe** button next to Mute in Discord. To check it works without a call, use **Test microphone** in the plugin settings and talk.
 
-The app does the speech recognition and runs in the background with an icon in the notification area (by the clock): right-click it to turn captions on or off or to quit. Start it from the Start menu, or let the Transcribe button start it. Its log is in `%APPDATA%\VoiceCaptions\logs`.
+The app does the speech recognition and runs in the background with an icon in the notification area (by the clock): click it to turn captions on or off, open the sessions or log folder, or quit. Start it from the Start menu, or let the Transcribe button start it. Its log is in `%APPDATA%\VoiceCaptions\logs`.
 
-> **The app's own page is going away.** Everything it does is now in Discord (plugin 0.6 or newer). Until VoiceCaptions 1.0 you can still open it by clicking the tray icon. A future update that removes it waits until your plugin is new enough, so you won't be left without settings.
+> **No more app window.** Before 1.0 the app had its own page in your browser. Everything it did is now in Discord (plugin 0.6 or newer). If an older plugin connects, the tray icon tells you to update it; captions keep working meanwhile.
 
 ### Local models
 
@@ -132,7 +132,9 @@ VoiceCaptions app (Node.js)
   └─ one speech-to-text stream per person: sherpa-onnx on this PC, or Deepgram
   └─ captions go back to the plugin, labeled with the same user ID
   └─ each call is saved as a session in %APPDATA%\VoiceCaptions\sessions
-  └─ app page at http://127.0.0.1:7316 (only reachable from this PC)
+  └─ with the key in %APPDATA%\VoiceCaptions\plugin-token, the plugin can also read and
+     change settings, models and sessions over the same connection
+  └─ 127.0.0.1:7316/health says it's running (no page; only reachable from this PC)
 ```
 
 ## For developers
@@ -149,7 +151,7 @@ npm start
 
 On Windows you can also double-click `app/Start VoiceCaptions.cmd`, which installs dependencies the first time. Set `VC_CAPTIONS_DATA` to keep settings and sessions somewhere other than the usual data folder, and `VC_CAPTIONS_MODELS` for models.
 
-There's also a version without a window, for scripts:
+`npm start` runs it in the console (no tray icon); set it up from Discord as usual. There's also a stripped-down command-line version for scripts, with no settings file, sessions or plugin requests:
 
 ```bash
 node server.mjs --engine sherpa
@@ -184,7 +186,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 ### Files
 
 - `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles and in the voice channel list, `panel.tsx` the title bar button and the Live/History panel, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
-- `app/app.mjs`, `app/ui/index.html`: the app and its page (the page goes away in 1.0; the plugin talks to the app over the same connection as the audio, see `app/protocol.mjs`).
+- `app/app.mjs`: the app. The plugin talks to it over the same connection as the audio; `app/protocol.mjs` describes the messages.
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
 - `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation; accurate finals run Parakeet in a second one, `refine-worker.mjs`). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
@@ -195,7 +197,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, Discord status and sessions, the Transcribe button, search, the updater, the app page and its security checks, the microphone test, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
+- **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, the plugin's requests and its key check, sessions and search, the Transcribe button, updates that wait for a newer plugin, the updater, the status port's checks, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. Then it runs Vencord's own patch tester, which loads Discord's current web app and checks that each of the plugin's hooks into Discord still matches. The weekly run catches Discord and Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
 To release, raise the version and push to `main`:

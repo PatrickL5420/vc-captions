@@ -1,11 +1,14 @@
 {
   "name": "voicecaptions",
-  "version": "0.6.0",
+  "version": "1.0.0",
   "private": true,
   "description": "VoiceCaptions: live, per-speaker captions for Discord voice calls (on-device or Deepgram).",
   "repository": {
     "type": "git",
     "url": "https://github.com/PatrickL5420/vc-captions"
+  },
+  "voicecaptions": {
+    "minPlugin": "0.6.0"
   },
   "type": "module",
   "main": "app.mjs",

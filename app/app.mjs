@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// VoiceCaptions: serves the app page locally and opens it in your browser.
+// VoiceCaptions: the speech-recognition app behind the Discord plugin. It has no window:
+// its settings, history and live transcript are in Discord (plugin 0.6+), and on
+// Windows it shows a tray icon.
 //
-//   --gui-port 7316   port for the app page
-//   --no-open         don't open the browser
+//   --gui-port 7316   local status port: only /health, so a second start can tell this
+//                     app is already running (the name is kept for older launchers)
+//   --no-open         accepted and ignored (older launchers and plugins pass it)
 //   --detach          start in the background (with a tray icon on Windows), wait
 //                     until it's up, then exit. The installed launcher uses this.
 //                     Exit code 0: running; 1: it failed to start; 2: it can't start
@@ -11,19 +14,17 @@
 // Exit codes when running normally: 1 for a crash, 2 for "can't start here"
 // (e.g. the port belongs to another program).
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { WebSocketServer } from "ws";
-
 import { writeFileAtomic } from "./core/fsutil.mjs";
 import { LOG_DIR, writeLogFile } from "./core/log.mjs";
 import { pluginToken } from "./core/token.mjs";
 import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUATION, removeModel } from "./core/models.mjs";
-import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR } from "./core/paths.mjs";
+import { DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
@@ -38,12 +39,12 @@ const { values: args } = parseArgs({
         background: { type: "boolean", default: false },
     },
 });
-const guiPort = Number(args["gui-port"]);
-const appUrl = `http://127.0.0.1:${guiPort}/`;
+const statusPort = Number(args["gui-port"]);
+const healthUrl = `http://127.0.0.1:${statusPort}/health`;
 
 async function alreadyRunning() {
     try {
-        const res = await fetch(`${appUrl}health`, { signal: AbortSignal.timeout(1500) });
+        const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1500) });
         return (await res.json()).app === "vc-captions";
     } catch {
         return false;
@@ -54,10 +55,7 @@ if (args.detach && !args.background) await runDetached();
 
 /** Starts the app as a hidden background process and reports whether it came up. */
 async function runDetached() {
-    if (await alreadyRunning()) {
-        if (!args["no-open"]) openPath(appUrl);
-        process.exit(0);
-    }
+    if (await alreadyRunning()) process.exit(0);
     const rest = process.argv.slice(2).filter(a => a !== "--detach");
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--background", ...rest], {
         detached: true,
@@ -78,6 +76,8 @@ async function runDetached() {
 }
 
 const migrated = migrateOldData();
+// No settings file yet: the first start after installing, so say where the settings are.
+const firstRun = !existsSync(SETTINGS_FILE);
 let settings = loadSettings();
 const service = new CaptionService();
 service.token = pluginToken();
@@ -87,19 +87,16 @@ const recorder = new Recorder(service, SESSIONS_DIR, {
     engineName: () => service.engine?.name ?? null,
 });
 const downloads = new Map(); // model id -> { received, total, controller, error }
-const clients = new Set();
 const recentLog = [];
 let update = { checking: false, info: null, error: "", installing: null, ready: false };
 
-// Discord plugins that connected with the app's token (plugin 0.6+): they get the same
-// announcements as the page, wrapped as { type: "app", msg }. Not captions or levels:
-// the plugin has its own caption channel.
+// Discord plugins that connected with the app's token (plugin 0.6+) get the app's
+// announcements, wrapped as { type: "app", msg }. Not captions: the plugin has its own
+// caption channel.
 const pluginClients = new Map(); // id -> send
 const PLUGIN_PUSH = new Set(["settings", "models", "update", "state", "session", "log"]);
 
 function broadcast(msg) {
-    const data = JSON.stringify(msg);
-    for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(data);
     if (PLUGIN_PUSH.has(msg.type)) for (const send of pluginClients.values()) send({ type: "app", msg });
 }
 
@@ -122,7 +119,17 @@ function appSnapshot() {
 // "0.0.0" means a plugin from before 0.6, which doesn't say its version.
 const PLUGIN_VERSION_FILE = join(DATA_DIR, "plugin-version.txt");
 let pluginVersion = (() => { try { return readFileSync(PLUGIN_VERSION_FILE, "utf8").trim() || null; } catch { return null; } })();
+let toldOldPlugin = false;
 function notePluginVersion(v) {
+    // A plugin from before 0.6 has no settings screens, and this app has no page any more.
+    if (v === "0.0.0" && !toldOldPlugin) {
+        toldOldPlugin = true;
+        log("The Discord plugin is older than 0.6: update it to change settings or see history");
+        tray?.notify({
+            title: "Update the VoiceCaptions plugin",
+            text: "Captions work, but VoiceCaptions' settings and history are now in Discord and need plugin 0.6 or newer. Click for the download.",
+        }, () => openPath(releasesPage()));
+    }
     if (v === pluginVersion) return;
     pluginVersion = v;
     try { writeFileAtomic(PLUGIN_VERSION_FILE, v); } catch { /* not important */ }
@@ -135,7 +142,7 @@ async function handlePluginRequest(request) {
     const msg = { ...(request.args && typeof request.args === "object" ? request.args : {}), cmd: String(request.cmd ?? "") };
     switch (msg.cmd) {
         case "state": return appSnapshot();
-        case "save": await handleCommand(null, msg); return publicSettings();
+        case "save": await handleCommand(msg); return publicSettings();
         case "list-sessions": return recorder.store.list({ refresh: true });
         case "load-session": {
             const live = recorder.current();
@@ -149,7 +156,7 @@ async function handlePluginRequest(request) {
         // These report back through announcements (download progress, update progress).
         case "start": case "stop": case "download": case "cancel": case "remove":
         case "open-session": case "open-data": case "install-update": case "restart": case "open-releases":
-            void handleCommand(null, msg).catch(e => log(`Error: ${e.message}`));
+            void handleCommand(msg).catch(e => log(`Error: ${e.message}`));
             return true;
         default: throw new Error(`Unknown request: ${msg.cmd}`);
     }
@@ -372,7 +379,6 @@ async function shutdown(code = 0) {
     for (const d of downloads.values()) d.controller.abort();
     recorder.close();
     await service.stop();
-    for (const ws of clients) ws.terminate();
     http.closeAllConnections();
     await new Promise(r => http.close(() => r()));
     process.exit(code);
@@ -386,19 +392,15 @@ async function restart() {
     for (const d of downloads.values()) d.controller.abort();
     recorder.close();
     await service.stop();
-    for (const ws of clients) ws.terminate();
     http.closeAllConnections();
     await new Promise(r => http.close(() => r()));
-    // The page reconnects to the new version by itself, so don't open another tab.
+    // The Discord plugin reconnects to the new version by itself.
     spawn("cmd", ["/c", "start", "", "/min", launcher, "--no-open"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
     setTimeout(() => process.exit(0), 300);
 }
 
-function sendTo(ws, msg) {
-    if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
-}
-
-async function handleCommand(ws, msg) {
+/** Commands that change something; the plugin's requests (handlePluginRequest) use them. */
+async function handleCommand(msg) {
     switch (msg.cmd) {
         case "save": {
             const changes = msg.settings ?? {};
@@ -424,21 +426,6 @@ async function handleCommand(ws, msg) {
             removeModel(msg.id);
             broadcast({ type: "models", models: modelsState() });
             break;
-        case "test-end": service.endTest(); break;
-        case "list-sessions":
-            sendTo(ws, { type: "sessions", sessions: recorder.store.list({ refresh: true }) });
-            break;
-        case "load-session": {
-            const live = recorder.current();
-            const meta = live?.id === msg.id ? live : recorder.store.list().find(s => s.id === msg.id);
-            if (meta) sendTo(ws, { type: "session-lines", id: msg.id, meta, lines: recorder.store.read(msg.id), focus: msg.focus ?? null });
-            break;
-        }
-        case "search": {
-            const hits = await recorder.store.search(msg.query);
-            if (hits) sendTo(ws, { type: "search-results", query: msg.query, hits });
-            break;
-        }
         case "open-session": {
             const dir = msg.id ? recorder.store.dirFor(msg.id) : SESSIONS_DIR;
             mkdirSync(dir, { recursive: true });
@@ -453,10 +440,10 @@ async function handleCommand(ws, msg) {
     }
 }
 
-// Only this app's own page may connect. This stops other websites from talking
-// to it, including through DNS-rebinding tricks.
-const allowedHosts = new Set([`127.0.0.1:${guiPort}`, `localhost:${guiPort}`]);
-const allowedOrigins = new Set([...allowedHosts].map(h => `http://${h}`));
+// The status port: only /health, so a second start (the launcher, the Discord plugin's
+// Transcribe button) can tell this app is already running. Only for this PC's own name,
+// which stops other websites from reading it through DNS-rebinding tricks.
+const allowedHosts = new Set([`127.0.0.1:${statusPort}`, `localhost:${statusPort}`]);
 
 const http = createServer((req, res) => {
     if (!allowedHosts.has(req.headers.host ?? "")) {
@@ -464,65 +451,21 @@ const http = createServer((req, res) => {
         return;
     }
     const path = (req.url ?? "/").split("?")[0];
-    if (req.method === "GET" && (path === "/" || path === "/index.html")) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        res.end(readFileSync(join(APP_DIR, "ui", "index.html")));
-    } else if (req.method === "GET" && path === "/favicon.ico") {
-        res.writeHead(200, { "Content-Type": "image/x-icon", "Cache-Control": "max-age=86400" });
-        res.end(readFileSync(join(APP_DIR, "assets", "VoiceCaptions.ico")));
-    } else if (req.method === "GET" && path === "/health") {
+    if (req.method === "GET" && path === "/health") {
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ app: "vc-captions", version: VERSION }));
     } else {
         res.writeHead(404).end("Not found");
     }
 });
 
-const wss = new WebSocketServer({
-    server: http,
-    path: "/ws",
-    verifyClient: ({ origin, req }) => allowedOrigins.has(origin) && allowedHosts.has(req.headers.host ?? ""),
-});
-
-wss.on("connection", ws => {
-    clients.add(ws);
-    const current = recorder.current();
-    sendTo(ws, {
-        type: "hello",
-        version: VERSION,
-        state: service.snapshot(),
-        discord: service.discord(),
-        settings: publicSettings(),
-        models: modelsState(),
-        session: current,
-        sessionLines: current ? recorder.store.read(current.id) : [],
-        sessions: recorder.store.list(),
-        update: updateState(),
-        log: recentLog,
-    });
-    ws.on("message", (data, isBinary) => {
-        if (isBinary) {
-            service.feedTest(Buffer.from(data));
-            return;
-        }
-        let msg;
-        try { msg = JSON.parse(data.toString()); } catch { return; }
-        handleCommand(ws, msg).catch(e => log(`Error: ${e.message}`));
-    });
-    ws.on("close", () => clients.delete(ws));
-});
-
 http.on("error", async e => {
     if (e.code === "EADDRINUSE") {
-        // Probably already running: show the existing window instead.
-        try {
-            const res = await fetch(`${appUrl}health`);
-            if ((await res.json()).app === "vc-captions") {
-                console.log(`VoiceCaptions is already running at ${appUrl}`);
-                if (!args["no-open"]) openPath(appUrl);
-                process.exit(0);
-            }
-        } catch { /* something else owns the port */ }
-        const message = `Port ${guiPort} is in use by another program. Start with --gui-port <number> to use a different one.`;
+        // Probably already running.
+        if (await alreadyRunning()) {
+            console.log("VoiceCaptions is already running.");
+            process.exit(0);
+        }
+        const message = `Port ${statusPort} is in use by another program. Start with --gui-port <number> to use a different one.`;
         console.error(message);
         writeLogFile(message);
         process.exit(2);
@@ -532,17 +475,24 @@ http.on("error", async e => {
     process.exit(1);
 });
 
-http.listen(guiPort, "127.0.0.1", async () => {
-    console.log(`VoiceCaptions ${VERSION} is running at ${appUrl}`);
+http.listen(statusPort, "127.0.0.1", async () => {
+    console.log(`VoiceCaptions ${VERSION} is running. Its settings are in Discord (the VoiceCaptions plugin).`);
     if (!args.background) console.log("Keep this window open while you use captions. Close it to quit.");
-    writeLogFile(`VoiceCaptions ${VERSION} started at ${appUrl}`);
+    writeLogFile(`VoiceCaptions ${VERSION} started`);
     if (args.background) {
         tray = startTray({
-            open: () => openPath(appUrl),
             toggle: () => void (service.engine ? service.stopEngine() : startCaptions()),
+            logs: () => { mkdirSync(LOG_DIR, { recursive: true }); openPath(LOG_DIR); },
+            sessions: () => { mkdirSync(SESSIONS_DIR, { recursive: true }); openPath(SESSIONS_DIR); },
             quit: () => void shutdown(),
         }, { log });
         updateTray();
+        if (firstRun) {
+            tray?.notify({
+                title: "VoiceCaptions is running",
+                text: "Set it up in Discord: click the VoiceCaptions button at the top right (needs the VoiceCaptions plugin in Vesktop). Click for the plugin download.",
+            }, () => openPath(releasesPage()));
+        }
     }
     // Still up after 15 s: this version works, so the launcher can come back to it.
     setTimeout(() => {
@@ -558,7 +508,6 @@ http.listen(guiPort, "127.0.0.1", async () => {
     const recovered = recorder.store.recover();
     if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);
     try { cleanOldVersions(); } catch (e) { log(`Couldn't remove old versions: ${e.message}`); }
-    if (!args["no-open"]) openPath(appUrl);
     try {
         await service.listen(Number(settings.port) || DEFAULTS.port);
     } catch (e) {

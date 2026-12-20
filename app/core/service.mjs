@@ -31,7 +31,7 @@ function levelOf(pcm) {
     return Math.max(0, Math.min(1, (db + 60) / 60)); // -60 dBFS..0 dBFS -> 0..1
 }
 
-/** Only Discord's own image servers: the app page shows these as avatars. */
+/** Only Discord's own image servers: avatars kept with sessions, for the plugin's History tab. */
 function discordImage(url) {
     if (typeof url !== "string" || url.length > 300) return null;
     return /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\/[\w\-./?=&%]+$/.test(url) ? url : null;
@@ -52,7 +52,6 @@ export class CaptionService extends EventEmitter {
         this.appVersion = null;
         this.names = new Map([[TEST_SPEAKER, "Microphone test"]]);
         this.avatars = new Map();
-        this.testSession = null;
     }
 
     snapshot() {
@@ -131,8 +130,6 @@ export class CaptionService extends EventEmitter {
     }
 
     async stopEngine() {
-        this.testSession?.close();
-        this.testSession = null;
         for (const p of this.plugins.values()) {
             for (const [id, s] of p.sessions) {
                 s.close();
@@ -272,20 +269,5 @@ export class CaptionService extends EventEmitter {
             this.log("Discord disconnected");
             this.emit("discord", this.discord());
         });
-    }
-
-    /** Audio from the app's microphone test (16 kHz int16 LE). */
-    feedTest(pcm) {
-        if (!this.engine) return;
-        this.testSession ??= this.makeSession(TEST_SPEAKER);
-        this.emit("level", { userId: TEST_SPEAKER, name: this.nameOf(TEST_SPEAKER), level: levelOf(pcm) });
-        this.testSession.write(pcm);
-    }
-
-    endTest() {
-        this.testSession?.endUtterance();
-        this.testSession?.close();
-        this.testSession = null;
-        this.emit("speaker-left", { userId: TEST_SPEAKER });
     }
 }

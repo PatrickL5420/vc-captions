@@ -94,7 +94,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           stage="$tmp/stage"
           mkdir -p "$stage/node" "$tmp/out"
-          cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json assets core engines ui "$stage/"
+          cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json assets core engines "$stage/"
           # The launcher rides along so installs updated in the app can replace an older one.
           mkdir -p "$stage/launcher" && cp ../installer/VoiceCaptions.cmd "$stage/launcher/"
           (cd "$stage" && npm ci --omit=dev --no-audit --no-fund)

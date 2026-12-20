@@ -1,5 +1,5 @@
 // Tray icon on Windows (notification area), drawn by a small PowerShell script so
-// the app needs no native modules. Right-click: Open, Captions on/off, Quit.
+// the app needs no native modules. Click: Captions on/off, the sessions and log folders, Quit.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,8 +8,9 @@ import { createInterface } from "node:readline";
 import { APP_DIR } from "./paths.mjs";
 
 /**
- * Starts the tray icon. handlers: { open(), toggle(), quit() }.
- * Returns { update({ captions, tip }), close(), exited }, or null where there's no tray.
+ * Starts the tray icon. handlers: { toggle(), logs(), sessions(), quit() }.
+ * Returns { update({ captions, tip }), notify({ title, text }, onClick?), close(), exited },
+ * or null where there's no tray.
  * exited resolves with the exit code once the icon is gone.
  */
 export function startTray(handlers, { log = () => { } } = {}) {
@@ -47,13 +48,22 @@ export function startTray(handlers, { log = () => { } } = {}) {
     });
     createInterface({ input: ps.stdout }).on("line", line => {
         const cmd = line.trim();
-        if (cmd === "open") handlers.open();
-        else if (cmd === "toggle") handlers.toggle();
+        if (cmd === "toggle") handlers.toggle();
+        else if (cmd === "logs") handlers.logs?.();
+        else if (cmd === "sessions") handlers.sessions?.();
         else if (cmd === "quit") handlers.quit();
+        else if (cmd === "balloon") onBalloonClick?.();
     });
     let last = "";
+    let onBalloonClick = null;
     return {
         exited,
+        /** A Windows notification from the tray icon; onClick runs if it's clicked. */
+        notify({ title, text }, onClick = null) {
+            if (!alive) return;
+            onBalloonClick = onClick;
+            ps.stdin.write(`${JSON.stringify({ balloon: { title, text } })}\n`);
+        },
         update(state) {
             const line = JSON.stringify(state);
             if (!alive || line === last) return;
