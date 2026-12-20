@@ -28,7 +28,7 @@ import { getApp, handleAppMessage, setConnected, setRequester, useApp } from "./
 import { actions, AppSettingsPanel } from "./appui";
 import { captions, Who } from "./captions";
 import { CaptionOverlay } from "./overlay";
-import { configureInline, onTilesChanged, TileCaption, VoiceUserCaption } from "./inline";
+import { configureInline, onTilesChanged, TileCaption } from "./inline";
 import { setPanelOpen, TranscriptButton } from "./panel";
 import { PLUGIN_VERSION } from "./version";
 
@@ -87,11 +87,6 @@ const settings = definePluginSettings({
     tileCaptions: {
         type: OptionType.BOOLEAN,
         description: "Show captions on each person's tile in the call view (the floating box hides while tiles are on screen)",
-        default: true,
-    },
-    listCaptions: {
-        type: OptionType.BOOLEAN,
-        description: "Show each person's latest words under their name in the voice channel list",
         default: true,
     },
     position: {
@@ -610,10 +605,10 @@ export default definePlugin({
             // The account panel at the bottom left, where Mute and Deafen are.
             find: "#{intl::USER_PROFILE_ACCOUNT_POPOUT_BUTTON_A11Y_LABEL}",
             replacement: {
-                // Between Mute and Deafen. GameActivityToggle inserts before Mute and needs
-                // nothing between the row's start and Mute, so anchoring on Deafen keeps both working.
-                match: /\(0,\i\.jsx\)\(\i,\{selfDeaf:/,
-                replace: "$self.TranscribeButton(arguments[0]),$&"
+                // Right after Deafen (before Settings). GameActivityToggle inserts before Mute
+                // and needs nothing between the row's start and Mute, so both keep working.
+                match: /(?<=\(0,\i\.jsx\)\(\i,\{selfDeaf:[^{}]{0,400}?\}\))(?=,)/,
+                replace: ",$self.TranscribeButton(arguments[0])"
             }
         },
         {
@@ -634,14 +629,6 @@ export default definePlugin({
                 replace: "$1[$3,$self.TileCaption($2)]"
             }
         },
-        {
-            // A person's row in the voice channel list: their latest words under the name.
-            find: '("VoiceUser")',
-            replacement: {
-                match: /(?<=focusProps:\{offset:\{right:4\}\},children:\(0,\i\.jsxs\)\("div",\{.{0,80}?children:\[)/,
-                replace: "$self.VoiceUserCaption(arguments[0]),"
-            }
-        }
     ],
 
     TranscribeButton: ErrorBoundary.wrap(TranscribeButton, { noop: true }),
@@ -649,11 +636,6 @@ export default definePlugin({
     TileCaption(userId: unknown) {
         if (!running || typeof userId !== "string") return null;
         return <TileCaption key="vc-captions" userId={userId} />;
-    },
-
-    VoiceUserCaption(props: { user?: { id: string; }; collapsed?: boolean; isOverlay?: boolean; }) {
-        if (!running) return null;
-        return <VoiceUserCaption key="vc-captions" user={props?.user} collapsed={props?.collapsed} isOverlay={props?.isOverlay} />;
     },
 
     TranscriptButton() {
@@ -686,7 +668,6 @@ export default definePlugin({
         configureInline({
             linger: () => settings.store.lingerSeconds * 1000,
             tiles: () => settings.store.tileCaptions,
-            list: () => settings.store.listCaptions,
         });
         stopTilesWatch = onTilesChanged(n => overlay?.setSuppressed(n > 0));
         setRequester((cmd, args) => Native.request(cmd, args ?? {}));

@@ -38,8 +38,16 @@
     border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
     box-shadow: var(--elevation-high, 0 8px 16px rgb(0 0 0 / 24%));
     color: var(--text-default, var(--text-normal, #dbdee1));
-    animation: vc-captions-in 180ms ease-out;
     transition: opacity 250ms ease, transform 250ms ease;
+}
+
+.vc-captions-line.vc-captions-enter {
+    animation: vc-captions-in 180ms ease-out;
+}
+
+/* Keeps two lines of height once a caption has needed them (see overlay.ts). */
+.vc-captions-tall .vc-captions-text {
+    min-height: calc(2 * 1.375em);
 }
 
 .vc-captions-line.vc-captions-leaving {
@@ -137,21 +145,32 @@
 }
 
 /* Transcript panel: a side sheet on the right, below Discord's title bar. */
+/* The panel's width; while it's open, Discord's page is that much narrower (panel.tsx). */
+:root {
+    --vc-captions-panel-width: min(26rem, 40vw);
+}
+
 .vc-captions-panel {
     position: fixed;
     top: var(--custom-app-top-bar-height, 2rem);
     right: 0;
     bottom: 0;
-    z-index: 1001;
-    width: min(26rem, 90vw);
+    /* Above Discord's page, below its popouts and dialogs. */
+    z-index: 100;
+    width: var(--vc-captions-panel-width);
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     background: var(--background-base-lower, var(--background-secondary, #2b2d31));
-    border-left: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
-    box-shadow: var(--elevation-high, 0 8px 16px rgb(0 0 0 / 24%));
+    border-inline-start: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
     color: var(--text-default, var(--text-normal, #dbdee1));
     font-family: var(--font-primary, "gg sans", sans-serif);
     font-size: 1rem;
+}
+
+/* Only floats (with a shadow) if Discord's layout couldn't make room for it. */
+html:not(.vc-captions-docked) .vc-captions-panel {
+    box-shadow: var(--elevation-high, 0 8px 16px rgb(0 0 0 / 24%));
     animation: vc-captions-slide 160ms ease-out;
 }
 
@@ -347,35 +366,6 @@
 
 .vc-captions-tile-live {
     opacity: 0.85;
-}
-
-/* Voice channel list: one faded line under the name. The row's content is a flex row,
-   so the caption wraps onto its own line and sits under the name. */
-.vc-captions-vu {
-    order: 99;
-    flex: 0 0 calc(100% - 48px);
-    box-sizing: border-box;
-    min-width: 0;
-    /* Under the name: avatar margin (8px) + avatar (24px) + margin (8px) + gap (8px). */
-    margin: -8px 0 4px 48px;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    color: var(--text-muted, #949ba4);
-}
-
-.vc-captions-vu-live {
-    font-style: italic;
-}
-
-[class*="content_"]:has(> .vc-captions-vu) {
-    flex-wrap: wrap;
-}
-
-[class*="voiceUser_"]:has(.vc-captions-vu) {
-    height: auto;
 }
 
 /* ---- Panel tabs, History, and the app's settings (0.6) ---- */

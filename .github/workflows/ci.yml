@@ -281,7 +281,7 @@ jobs:
           grep -q "^## Bad Patches" report.md || { echo "the reporter didn't finish"; cat report.md; exit 1; }
           section() { sed -n "/^## $1/,/^## /p" report.md; }
           bad=$( (section "Bad Patches"; section "Bad Starts") | grep -E "^- VoiceCaptions" || true)
-          finds=$(section "Bad Webpack Finds" | grep -E "HEADER_BAR_BADGE_BOTTOM|positionKeyStemOverride" || true)
+          finds=$(section "Bad Webpack Finds" | grep -E "HEADER_BAR_BADGE_BOTTOM|positionKeyStemOverride|guilds" || true)
           if [ -n "$bad$finds" ]; then
             echo "VoiceCaptions no longer fits Discord's current code:"
             section "Bad Patches"; section "Bad Webpack Finds"; section "Bad Starts"

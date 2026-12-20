@@ -1,8 +1,6 @@
 /*
  * VoiceCaptions: captions inside Discord's own UI.
  *   - TileCaption: under each person's tile in the call view (and the pop-out/PiP call).
- *   - VoiceUserCaption: a faded line of each person's latest words under their name in
- *     the voice channel list, for following a call while you read a text channel.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
@@ -14,11 +12,9 @@ import { Speaker, useSpeaker } from "./captions";
 /** How long a caption stays on a tile or in the list after the last update. */
 let lingerMs = () => 8000;
 let tileCaptionsOn = () => true;
-let listCaptionsOn = () => true;
-export function configureInline(opts: { linger(): number; tiles(): boolean; list(): boolean; }) {
+export function configureInline(opts: { linger(): number; tiles(): boolean; }) {
     lingerMs = opts.linger;
     tileCaptionsOn = opts.tiles;
-    listCaptionsOn = opts.list;
 }
 
 // While call tiles show captions, the floating caption box hides.
@@ -81,18 +77,4 @@ function TileCaptionInner({ userId }: { userId: string; }) {
     );
 }
 
-function VoiceUserCaptionInner({ user, collapsed, isOverlay }: { user?: { id: string; }; collapsed?: boolean; isOverlay?: boolean; }) {
-    const on = listCaptionsOn() && !collapsed && !isOverlay && !!user?.id;
-    const s = useSpeaker(on ? user!.id : undefined);
-    const fresh = useFresh(s);
-    const words = latest(s);
-    if (!on || !words || !fresh) return null;
-    return (
-        <div className={words.live ? "vc-captions-vu vc-captions-vu-live" : "vc-captions-vu"} title={words.text}>
-            {tail(words.text, 48)}
-        </div>
-    );
-}
-
 export const TileCaption = ErrorBoundary.wrap(TileCaptionInner, { noop: true });
-export const VoiceUserCaption = ErrorBoundary.wrap(VoiceUserCaptionInner, { noop: true });

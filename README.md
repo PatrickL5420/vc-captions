@@ -4,7 +4,7 @@ Live captions for each person in a Discord voice call, labeled by who's speaking
 
 It has two parts, released separately:
 
-- **The plugin** runs inside Vesktop and is everything you see: captions over Discord, on call tiles and in the voice channel list, a **Transcribe** button next to Mute, a panel with the live transcript and past calls, and all the settings.
+- **The plugin** runs inside Vesktop and is everything you see: captions over Discord and on call tiles, a **Transcribe** button next to Deafen, a panel with the live transcript and past calls, and all the settings.
 - **The VoiceCaptions app** runs in the background on your PC, with a tray icon and no window. It turns speech into text, either on your PC or with Deepgram, and saves each call as a session.
 
 The two are released separately. From 1.0, the app needs plugin 0.6 or newer; an installed app won't update to 1.0 until your plugin is new enough.
@@ -23,7 +23,7 @@ The two are released separately. From 1.0, the app needs plugin 0.6 or newer; an
 2. Install the plugin (below), then set VoiceCaptions up from Discord: click the **VoiceCaptions** button in Discord's title bar (top right), or open VoiceCaptions' plugin settings. Choose how to recognize speech:
    - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time. See [Local models](#local-models) to pick one.
    - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit. The key stays in the app on your PC; Discord only ever sees its last four characters.
-3. Use the **Transcribe** button next to Mute in Discord. To check it works without a call, use **Test microphone** in the plugin settings and talk.
+3. Use the **Transcribe** button next to Deafen in Discord. To check it works without a call, use **Test microphone** in the plugin settings and talk.
 
 The app does the speech recognition and runs in the background with an icon in the notification area (by the clock): click it to turn captions on or off, open the sessions or log folder, or quit. Start it from the Start menu, or let the Transcribe button start it. Its log is in `%APPDATA%\VoiceCaptions\logs`.
 
@@ -84,14 +84,13 @@ Turn off **Save sessions** to keep nothing. Uninstalling VoiceCaptions leaves `%
 
 ### The Transcribe button
 
-The plugin adds a **Transcribe** button between Mute and Deafen at the bottom left of Discord. Click it to turn captions on: if the VoiceCaptions app isn't running, it starts it in the background first, without opening a window. The icon turns green while captions are on; click it again to turn them off. If you installed the app somewhere other than the default folder, set **App path** in the plugin settings to your `VoiceCaptions.cmd`.
+The plugin adds a **Transcribe** button to the right of Deafen at the bottom left of Discord. Click it to turn captions on: if the VoiceCaptions app isn't running, it starts it in the background first, without opening a window. The icon turns green while captions are on; click it again to turn them off. If you installed the app somewhere other than the default folder, set **App path** in the plugin settings to your `VoiceCaptions.cmd`.
 
 ### Where captions show up
 
 - **Caption box:** floats over Discord with each person's avatar, their name in their server role colour, and a green ring while they talk. It uses Discord's theme colours (dark, light or custom) and follows Discord's font scaling. Each person gets at most two lines, newest words last; words still being recognised are fainter.
 - **Call tiles:** in the call view (and the pop-out call), each person's words appear on their tile. The caption box hides while tiles are on screen.
-- **Voice channel list:** under each person's name in the channel list, a faded line of their latest words, so you can follow the call while reading a text channel.
-- **VoiceCaptions panel:** the **VoiceCaptions** button in Discord's title bar (top right) opens a panel with two tabs. **Live** shows everything said in the current call, styled like chat, with search and copy; if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
+- **VoiceCaptions panel:** the **VoiceCaptions** button in Discord's title bar (top right) opens a panel on the right with two tabs. Like Discord's search results, it takes its own space: the chat or call view gets narrower, so everything else stays visible and usable. **Live** shows everything said in the current call, styled like chat, with search and copy; if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
 
 ### Settings in Discord
 
@@ -109,15 +108,14 @@ VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app
 | Setting | What it does |
 |---|---|
 | Port | Must match the app's port (7317 unless you changed it) |
-| Show Transcribe button | Shows the Transcribe button next to Mute and Deafen |
+| Show Transcribe button | Shows the Transcribe button next to Deafen |
 | App path | Where `VoiceCaptions.cmd` is, if not in the default install folder |
 | Caption yourself | Opens a second capture of your mic. Skipped while you're muted. |
 | Speech threshold | Level that counts as speech. Raise it if noise gets captioned; lower it if quiet people are missed. |
 | Show interim | Shows words as they're recognized, before the sentence is final |
 | Title bar button | Shows the VoiceCaptions button in Discord's title bar all the time (it always shows during a call) |
 | Tile captions | Shows captions on each person's tile in the call view |
-| List captions | Shows each person's latest words under their name in the voice channel list |
-| Position, font size, speakers shown, linger | How the caption box looks; linger also applies to tiles and the list |
+| Position, font size, speakers shown, linger | How the caption box looks; linger also applies to tiles |
 
 ## How it works
 
@@ -185,7 +183,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 ### Files
 
-- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles and in the voice channel list, `panel.tsx` the title bar button and the Live/History panel, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
+- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles, `panel.tsx` the title bar button and the Live/History panel, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
 - `app/app.mjs`: the app. The plugin talks to it over the same connection as the audio; `app/protocol.mjs` describes the messages.
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.

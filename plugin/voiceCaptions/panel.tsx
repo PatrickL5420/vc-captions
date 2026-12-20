@@ -10,7 +10,7 @@
 
 import ErrorBoundary from "@components/ErrorBoundary";
 import { copyToClipboard } from "@utils/clipboard";
-import { findComponentByCodeLazy } from "@webpack";
+import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
 import { ReactDOM, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
@@ -20,6 +20,27 @@ import { useCaptions } from "./captions";
 
 // The same title bar button Vencord's own toolbox uses.
 const HeaderBarIcon = findComponentByCodeLazy(".HEADER_BAR_BADGE_BOTTOM,", 'position:"bottom"');
+// Discord's main layout (server list, channel list, page). The panel docks like Discord's
+// search panel: the page gets narrower, and the panel sits in the space it frees.
+const Layout = findCssClassesLazy("base", "guilds", "sidebar", "panels", "page");
+
+/** Makes room for the panel while it's open. Without the layout classes it floats instead. */
+function useDocked() {
+    useEffect(() => {
+        let page: string | undefined;
+        try { page = Layout.page?.split(" ")[0]; } catch { /* Discord changed its layout */ }
+        if (!page) return;
+        const style = document.createElement("style");
+        style.id = "vc-captions-dock";
+        style.textContent = `.${page}{margin-inline-end:var(--vc-captions-panel-width)!important;width:calc(100% - var(--vc-captions-panel-width))!important}`;
+        document.head.append(style);
+        document.documentElement.classList.add("vc-captions-docked");
+        return () => {
+            style.remove();
+            document.documentElement.classList.remove("vc-captions-docked");
+        };
+    }, []);
+}
 
 type Tab = "live" | "history";
 let open = false;
@@ -325,6 +346,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
 
 function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     const { tab: current } = usePanel();
+    useDocked();
     const [copyLines, setCopy] = useState<Line[] | null>(null);
 
     useEffect(() => {

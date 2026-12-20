@@ -24,6 +24,11 @@ interface Line {
     final: HTMLSpanElement;
     stable: HTMLSpanElement;
     unstable: HTMLSpanElement;
+    text: HTMLDivElement;
+    inner: HTMLDivElement;
+    /** Height of one line of text, measured once. */
+    oneLine: number;
+    tall: boolean;
     leaving: boolean;
 }
 
@@ -103,13 +108,22 @@ export class CaptionOverlay {
         const rest = interim.slice(stable.length).trim();
         line.stable.textContent = stable ? ` ${stable}` : "";
         line.unstable.textContent = rest ? ` ${rest}` : "";
-        // Most recent speaker last (closest to the call controls when at the bottom).
-        if (this.root.lastElementChild !== line.el) this.root.appendChild(line.el);
+        // Lines keep their place: moving an element restarts its animation and makes the
+        // box jump. New speakers join at the end (closest to the call controls at the bottom).
+        if (!line.el.isConnected) this.root.appendChild(line.el);
+        // Once a caption needs two lines it keeps that height until it fades, so the box
+        // doesn't bob up and down as words wrap and unwrap.
+        if (!line.tall && line.inner.offsetHeight > line.oneLine * 1.5) {
+            line.tall = true;
+            line.el.classList.add("vc-captions-tall");
+        }
     }
 
     private createLine(): Line {
         const el = document.createElement("div");
-        el.className = "vc-captions-line";
+        // The slide-in plays once, when the line first appears.
+        el.className = "vc-captions-line vc-captions-enter";
+        el.addEventListener("animationend", () => el.classList.remove("vc-captions-enter"), { once: true });
         const pic = document.createElement("div");
         pic.className = "vc-captions-avatar";
         const avatar = document.createElement("img");
@@ -135,7 +149,8 @@ export class CaptionOverlay {
         text.append(inner);
         body.append(name, text);
         el.append(pic, body);
-        return { el, avatar, initials, avatarUrl: "", name, final, stable, unstable, leaving: false };
+        const oneLine = parseFloat(getComputedStyle(this.root).fontSize || "16") * 1.375;
+        return { el, avatar, initials, avatarUrl: "", name, final, stable, unstable, text, inner, oneLine, tall: false, leaving: false };
     }
 
     private leave(id: string, line: Line) {
