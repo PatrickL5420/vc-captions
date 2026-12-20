@@ -812,3 +812,61 @@ html:not(.vc-captions-docked) .vc-captions-panel {
 .vc-captions-key small {
     flex: 1 1 100%;
 }
+
+/* A chat message in the Live tab, quoted like a post: click to go to it. */
+.vc-captions-quote {
+    margin: 0.25rem 0 0.125rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 10%));
+    border-radius: var(--radius-md, 8px);
+    background: var(--background-mod-subtle, rgb(255 255 255 / 3%));
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+
+.vc-captions-quote:hover {
+    background: var(--background-mod-normal, rgb(255 255 255 / 6%));
+    border-color: var(--border-strong, rgb(255 255 255 / 18%));
+}
+
+.vc-captions-quote:focus-visible {
+    outline: 2px solid var(--border-focus, #5865f2);
+    outline-offset: 2px;
+}
+
+.vc-captions-quote-head {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.125rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-captions-quote-body {
+    line-height: 1.375;
+}
+
+.vc-captions-quote-files {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.375rem;
+    margin-top: 0.375rem;
+}
+
+.vc-captions-quote-files img {
+    max-width: 100%;
+    max-height: 8rem;
+    border-radius: var(--radius-sm, 4px);
+    object-fit: cover;
+}
+
+.vc-captions-quote-file {
+    padding: 0.125rem 0.5rem;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-mod-normal, rgb(255 255 255 / 6%));
+    font-size: 0.8125rem;
+}

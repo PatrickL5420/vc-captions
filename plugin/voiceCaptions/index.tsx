@@ -27,9 +27,10 @@ import { GateOptions, SpeakerTap } from "./audio";
 import { getApp, handleAppMessage, setConnected, setRequester, useApp } from "./appstate";
 import { actions, AppSettingsPanel } from "./appui";
 import { captions, Who } from "./captions";
+import { channelContextMenu, configureWatch, onMessageCreate, WatchedChannels } from "./messages";
 import { CaptionOverlay } from "./overlay";
 import { configureInline, onTilesChanged, TileCaption } from "./inline";
-import { setPanelOpen, TranscriptButton } from "./panel";
+import { configurePanel, restoreMembers, setPanelOpen, TranscriptButton } from "./panel";
 import { PLUGIN_VERSION } from "./version";
 
 const Native = VencordNative.pluginHelpers.VoiceCaptions as PluginNative<typeof import("./native")>;
@@ -45,6 +46,28 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Show the VoiceCaptions button (Live captions and History) in Discord's title bar",
         default: true,
+    },
+    includeCallChat: {
+        type: OptionType.BOOLEAN,
+        description: "Show messages from the call's own text chat in the Live tab",
+        default: true,
+    },
+    watched: {
+        type: OptionType.COMPONENT,
+        description: "Other channels whose messages show in the Live tab",
+        component: () => <ErrorBoundary noop><WatchedChannels /></ErrorBoundary>,
+    },
+    watchedChannels: {
+        type: OptionType.STRING,
+        description: "Channel IDs shown in the Live tab",
+        default: "",
+        hidden: true,
+    },
+    hidMembers: {
+        type: OptionType.BOOLEAN,
+        description: "The panel hid Discord's member list (and shows it again when it closes)",
+        default: false,
+        hidden: true,
     },
     lastPluginNotice: {
         type: OptionType.STRING,
@@ -164,44 +187,45 @@ function voiceOutputs(): VoiceOutput[] {
         .flatMap(c => Object.values((c as unknown as { outputs?: Record<string, VoiceOutput>; }).outputs ?? {}));
 }
 
-function displayName(userId: string) {
-    const user = UserStore.getUser(userId);
+/** The server of the call you're in, for nicknames, role colours and server avatars. */
+function callGuildId() {
     const channelId = SelectedChannelStore.getVoiceChannelId();
-    const guildId = channelId ? ChannelStore.getChannel(channelId)?.guild_id : undefined;
+    return channelId ? ChannelStore.getChannel(channelId)?.guild_id ?? null : null;
+}
+
+function displayName(userId: string, guildId = callGuildId()) {
+    const user = UserStore.getUser(userId);
     const nick = guildId ? GuildMemberStore.getNick(guildId, userId) : null;
     return nick || user?.globalName || user?.username || userId;
 }
 
-/** Role colour in the call's server, like names in chat. */
-function roleColor(userId: string) {
+/** Role colour in the server, like names in chat. */
+function roleColor(userId: string, guildId = callGuildId()) {
     try {
-        const channelId = SelectedChannelStore.getVoiceChannelId();
-        const guildId = channelId ? ChannelStore.getChannel(channelId)?.guild_id : null;
         return guildId ? GuildMemberStore.getMember(guildId, userId)?.colorString ?? null : null;
     } catch {
         return null;
     }
 }
 
-/** Name, role colour and avatar, looked up at most every few seconds per person. */
-const whoCache = new Map<string, { at: number; who: Who; }>();
-function who(userId: string): Who {
-    const hit = whoCache.get(userId);
-    if (hit && Date.now() - hit.at < 5000) return hit.who;
-    const value = { name: displayName(userId), color: roleColor(userId), avatar: avatarUrl(userId) };
-    whoCache.set(userId, { at: Date.now(), who: value });
-    return value;
-}
-
-/** The speaker's avatar (their server avatar if they have one), for the app's transcript. */
-function avatarUrl(userId: string) {
+/** Their avatar (their server avatar if they have one). */
+function avatarUrl(userId: string, guildId = callGuildId()) {
     try {
-        const channelId = SelectedChannelStore.getVoiceChannelId();
-        const guildId = channelId ? ChannelStore.getChannel(channelId)?.guild_id : null;
         return UserStore.getUser(userId)?.getAvatarURL(guildId ?? null, 80, false) ?? null;
     } catch {
         return null;
     }
+}
+
+/** Name, role colour and avatar, looked up at most every few seconds per person and server. */
+const whoCache = new Map<string, { at: number; who: Who; }>();
+function who(userId: string, guildId = callGuildId()): Who {
+    const key = `${guildId ?? "@me"}:${userId}`;
+    const hit = whoCache.get(key);
+    if (hit && Date.now() - hit.at < 5000) return hit.who;
+    const value = { name: displayName(userId, guildId), color: roleColor(userId, guildId), avatar: avatarUrl(userId, guildId) };
+    whoCache.set(key, { at: Date.now(), who: value });
+    return value;
 }
 
 /** The call you're in, for the app's status and session names. */
@@ -633,6 +657,18 @@ export default definePlugin({
 
     TranscribeButton: ErrorBoundary.wrap(TranscribeButton, { noop: true }),
 
+    flux: {
+        MESSAGE_CREATE(action: Parameters<typeof onMessageCreate>[0]) {
+            if (running) onMessageCreate(action);
+        },
+    },
+
+    contextMenus: {
+        "channel-context": channelContextMenu,
+        "thread-context": channelContextMenu,
+        "gdm-context": channelContextMenu,
+    },
+
     TileCaption(userId: unknown) {
         if (!running || typeof userId !== "string") return null;
         return <TileCaption key="vc-captions" userId={userId} />;
@@ -671,6 +707,18 @@ export default definePlugin({
         });
         stopTilesWatch = onTilesChanged(n => overlay?.setSuppressed(n > 0));
         setRequester((cmd, args) => Native.request(cmd, args ?? {}));
+        configureWatch({
+            getWatched: () => settings.store.watchedChannels,
+            setWatched: ids => { settings.store.watchedChannels = ids; },
+            includeCallChat: () => settings.store.includeCallChat,
+            who,
+        });
+        configurePanel({
+            hidMembers: () => settings.store.hidMembers,
+            setHidMembers: v => { settings.store.hidMembers = v; },
+        });
+        // The panel was open when Discord last closed: show the member list again.
+        restoreMembers();
         actions.startApp = async () => {
             const error = await Native.launchApp(settings.store.appPath);
             if (error) showToast({ text: error, variant: "critical" });

@@ -24,9 +24,22 @@ export interface Speaker {
     speakingUntil: number;
 }
 
+/** A chat message from a watched channel, shown in the transcript as a quoted box. */
+export interface ChatMessage {
+    id: string;
+    channelId: string;
+    guildId: string | null;
+    /** "#general", or the voice channel's own chat. */
+    channelName: string;
+    content: string;
+    attachments: { name: string; url: string; image: boolean; }[];
+}
+
 export interface TranscriptLine {
     /** Unique within this Discord session. */
     id: number;
+    /** Set for a chat message (then text is its content, for search and copy). */
+    message?: ChatMessage;
     t: number;
     userId: string;
     name: string;
@@ -104,6 +117,14 @@ class CaptionStore {
             s.stableInterim = stablePrefix(s.interim, text);
             s.interim = text;
         }
+        this.changed();
+    }
+
+    /** A message sent in a watched channel: goes in the transcript, not the caption box. */
+    chatMessage(userId: string, who: Who, message: ChatMessage, at = Date.now()) {
+        if (this.transcript.some(l => l.message?.id === message.id)) return;
+        this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: message.content, message });
+        if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
         this.changed();
     }
 

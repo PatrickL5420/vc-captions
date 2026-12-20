@@ -11,18 +11,51 @@
 import ErrorBoundary from "@components/ErrorBoundary";
 import { copyToClipboard } from "@utils/clipboard";
 import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { ReactDOM, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
+import { ChannelSectionStore, FluxDispatcher, NavigationRouter, Parser, ReactDOM, SelectedChannelStore, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
 import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
-import { useCaptions } from "./captions";
+import { ChatMessage, useCaptions } from "./captions";
 
 // The same title bar button Vencord's own toolbox uses.
 const HeaderBarIcon = findComponentByCodeLazy(".HEADER_BAR_BADGE_BOTTOM,", 'position:"bottom"');
 // Discord's main layout (server list, channel list, page). The panel docks like Discord's
 // search panel: the page gets narrower, and the panel sits in the space it frees.
 const Layout = findCssClassesLazy("base", "guilds", "sidebar", "panels", "page");
+
+// The member list: hidden while the panel is open (it would squeeze the chat between two
+// sidebars), and shown again when it closes. Uses Discord's own toggle, so Discord's
+// member list button stays right. The "we hid it" flag is saved, so a quit or crash while
+// the panel is open doesn't leave the member list hidden for good.
+let panelConfig: { hidMembers(): boolean; setHidMembers(v: boolean): void; } | null = null;
+export function configurePanel(c: NonNullable<typeof panelConfig>) { panelConfig = c; }
+
+function membersOpen() {
+    try {
+        return !!(ChannelSectionStore as unknown as { getState(): { isMembersOpen?: boolean; }; }).getState().isMembersOpen;
+    } catch {
+        return false;
+    }
+}
+const toggleMembers = () => FluxDispatcher.dispatch({ type: "CHANNEL_TOGGLE_MEMBERS_SECTION" });
+
+/** Shows the member list again if the panel hid it. */
+export function restoreMembers() {
+    if (!panelConfig?.hidMembers()) return;
+    if (!membersOpen()) toggleMembers();
+    panelConfig.setHidMembers(false);
+}
+
+function useMembersHidden() {
+    useEffect(() => {
+        if (membersOpen()) {
+            toggleMembers();
+            panelConfig?.setHidMembers(true);
+        }
+        return restoreMembers;
+    }, []);
+}
 
 /** Makes room for the panel while it's open. Without the layout classes it floats instead. */
 function useDocked() {
@@ -126,7 +159,47 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
 
-interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; }
+interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; }
+
+function ChannelIcon() {
+    return <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.99 3.16A1 1 0 1 0 9 2.84L8.15 8H4a1 1 0 0 0 0 2h3.82l-.67 4H3a1 1 0 1 0 0 2h3.82l-.8 4.84a1 1 0 0 0 1.97.32L8.85 16h4.97l-.8 4.84a1 1 0 0 0 1.97.32l.86-5.16H20a1 1 0 1 0 0-2h-3.82l.67-4H21a1 1 0 1 0 0-2h-3.82l.8-4.84a1 1 0 1 0-1.97-.32L15.15 8h-4.97l.8-4.84ZM14.15 14l.67-4H9.85l-.67 4h4.97Z" /></svg>;
+}
+
+function jumpTo(m: ChatMessage) {
+    NavigationRouter.transitionTo(`/channels/${m.guildId ?? "@me"}/${m.channelId}/${m.id}`);
+}
+
+/** A chat message, quoted: click to go to it in its channel. */
+function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
+    const body = query
+        ? highlight(m.content, query)
+        : Parser.parse(m.content, true, { channelId: m.channelId, messageId: m.id, allowLinks: true, allowEmojiLinks: true, viewingChannelId: SelectedChannelStore.getChannelId() });
+    return (
+        <div
+            className="vc-captions-quote"
+            role="link"
+            tabIndex={0}
+            title="Go to this message"
+            onClick={e => {
+                // Links, mentions and spoilers inside keep working.
+                if ((e.target as HTMLElement).closest("a, [role=button], [class*=spoiler]")) return;
+                jumpTo(m);
+            }}
+            onKeyDown={e => { if (e.key === "Enter") jumpTo(m); }}
+        >
+            <div className="vc-captions-quote-head"><ChannelIcon />{m.channelName}</div>
+            {m.content && <div className="vc-captions-quote-body">{body}</div>}
+            {m.attachments.length > 0 && (
+                <div className="vc-captions-quote-files">
+                    {m.attachments.slice(0, 4).map((a, i) => a.image && a.url
+                        ? <img key={i} src={a.url} alt={a.name} loading="lazy" />
+                        : <span key={i} className="vc-captions-quote-file">{a.name}</span>)}
+                    {m.attachments.length > 4 && <span className="vc-captions-quote-file">+{m.attachments.length - 4} more</span>}
+                </div>
+            )}
+        </div>
+    );
+}
 
 /** Lines as chat messages: one header per person per 5 minutes, like Discord. */
 function Messages({ lines, query = "", focus = null }: { lines: Line[]; query?: string; focus?: number | null; }) {
@@ -156,7 +229,9 @@ function Messages({ lines, query = "", focus = null }: { lines: Line[]; query?: 
                                         <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
                                     </div>
                                 )}
-                                <div className="vc-captions-msg-text">{highlight(l.text, query)}</div>
+                                {l.message
+                                    ? <MessageBox m={l.message} query={query} />
+                                    : <div className="vc-captions-msg-text">{highlight(l.text, query)}</div>}
                             </div>
                         </div>
                     </div>
@@ -167,7 +242,7 @@ function Messages({ lines, query = "", focus = null }: { lines: Line[]; query?: 
 }
 
 function asText(lines: Line[]) {
-    return lines.map(l => `[${timeFmt.format(l.t)}] ${l.name}: ${l.text}`).join("\n");
+    return lines.map(l => `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.text}${l.message?.attachments.length ? ` [${l.message.attachments.map(a => a.name).join(", ")}]` : ""}`).join("\n");
 }
 
 function copy(lines: Line[]) {
@@ -347,6 +422,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
 function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     const { tab: current } = usePanel();
     useDocked();
+    useMembersHidden();
     const [copyLines, setCopy] = useState<Line[] | null>(null);
 
     useEffect(() => {

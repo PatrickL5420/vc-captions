@@ -90,7 +90,7 @@ The plugin adds a **Transcribe** button to the right of Deafen at the bottom lef
 
 - **Caption box:** floats over Discord with each person's avatar, their name in their server role colour, and a green ring while they talk. It uses Discord's theme colours (dark, light or custom) and follows Discord's font scaling. Each person gets at most two lines, newest words last; words still being recognised are fainter.
 - **Call tiles:** in the call view (and the pop-out call), each person's words appear on their tile. The caption box hides while tiles are on screen.
-- **VoiceCaptions panel:** the **VoiceCaptions** button in Discord's title bar (top right) opens a panel on the right with two tabs. Like Discord's search results, it takes its own space: the chat or call view gets narrower, so everything else stays visible and usable. **Live** shows everything said in the current call, styled like chat, with search and copy; if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
+- **VoiceCaptions panel:** the **VoiceCaptions** button in Discord's title bar (top right) opens a panel on the right with two tabs. Like Discord's search results, it takes its own space: the chat or call view gets narrower, so everything else stays visible and usable. The member list hides while the panel is open and comes back when you close it (if you open the member list yourself meanwhile, it stays). **Live** shows everything said in the current call, styled like chat, with search and copy. Messages sent in the call's own text chat show up there too, under the person's name like their captions but in a rounded box; click the box to go to the message. To add messages from other channels, right-click a channel and choose **Show in VoiceCaptions** (the list is in the plugin settings, where you can remove them). if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
 
 ### Settings in Discord
 
@@ -115,6 +115,8 @@ VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app
 | Show interim | Shows words as they're recognized, before the sentence is final |
 | Title bar button | Shows the VoiceCaptions button in Discord's title bar all the time (it always shows during a call) |
 | Tile captions | Shows captions on each person's tile in the call view |
+| Include call chat | Shows messages from the call's own text chat in the Live tab |
+| Other channels | The channels you added with **Show in VoiceCaptions**; their messages show in the Live tab too |
 | Position, font size, speakers shown, linger | How the caption box looks; linger also applies to tiles |
 
 ## How it works
@@ -183,7 +185,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 ### Files
 
-- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles, `panel.tsx` the title bar button and the Live/History panel, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
+- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles, `panel.tsx` the title bar button and the Live/History panel, `messages.tsx` chat messages from watched channels, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
 - `app/app.mjs`: the app. The plugin talks to it over the same connection as the audio; `app/protocol.mjs` describes the messages.
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
