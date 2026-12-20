@@ -1,0 +1,160 @@
+/*
+ * VoiceCaptions: what the VoiceCaptions app reports (settings, models, updates, sessions),
+ * kept up to date for the plugin's screens. Needs app 0.6+ and its token; with an older
+ * app, `authed` stays false and the screens say so.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { useEffect, useState } from "@webpack/common";
+
+export interface AppSettings {
+    engine: "local" | "deepgram";
+    model: string;
+    language?: string;
+    punctuation: boolean;
+    accurateFinals: boolean;
+    saveSessions: boolean;
+    autoStart: boolean;
+    checkUpdates: boolean;
+    port: number;
+    hasKey: boolean;
+    keyHint: string;
+}
+
+export interface Download {
+    received: number;
+    total: number;
+    unpacking: boolean;
+    error: string;
+}
+
+export interface AppModel {
+    id: string;
+    kind: "speech" | "punctuation" | "refine";
+    name: string;
+    description: string;
+    downloadMB: number;
+    installed: boolean;
+    download: Download | null;
+}
+
+export interface UpdateState {
+    checking: boolean;
+    info: { current: string; latest: string; available: boolean; failed?: boolean; asset: unknown; page: string; requiresPlugin?: string | null; } | null;
+    error: string;
+    installing: { received: number; total: number; } | null;
+    ready: boolean;
+    canSelfUpdate: boolean;
+    page: string;
+    needsPlugin: string | null;
+}
+
+export interface SessionMeta {
+    id: string;
+    title: string;
+    start: number;
+    end: number | null;
+    lines: number;
+    engine?: string | null;
+    participants?: Record<string, string>;
+    avatars?: Record<string, string>;
+}
+
+export interface SessionLine { t: number; userId: string; name: string; text: string; }
+export interface SearchHit extends SessionLine { session: string; title: string; start: number; }
+
+export interface EngineState { state: "stopped" | "starting" | "running" | "error"; error: string; engine: string | null; }
+
+export interface AppState {
+    connected: boolean;
+    /** The app accepted our token, so the requests below work. */
+    authed: boolean;
+    /** Connected to an app too old to answer requests (before 0.6). */
+    oldApp: boolean;
+    version: string;
+    settings: AppSettings | null;
+    models: AppModel[];
+    update: UpdateState | null;
+    state: EngineState | null;
+    session: SessionMeta | null;
+    sessions: SessionMeta[];
+    log: string[];
+    dataDir: string;
+}
+
+const empty = (): AppState => ({
+    connected: false, authed: false, oldApp: false, version: "", settings: null, models: [], update: null,
+    state: null, session: null, sessions: [], log: [], dataDir: "",
+});
+
+let app: AppState = empty();
+let version = 0;
+const listeners = new Set<() => void>();
+
+function changed(next: Partial<AppState>) {
+    app = { ...app, ...next };
+    version++;
+    listeners.forEach(l => l());
+}
+
+export const getApp = () => app;
+
+export function useApp() {
+    const [, set] = useState(version);
+    useEffect(() => {
+        const l = () => set(version);
+        listeners.add(l);
+        return () => void listeners.delete(l);
+    }, []);
+    return app;
+}
+
+type Requester = (cmd: string, args?: Record<string, unknown>) => Promise<{ ok: boolean; result?: any; error?: string; }>;
+let requester: Requester = async () => ({ ok: false, error: "Not ready" });
+export function setRequester(r: Requester) { requester = r; }
+
+/** Asks the app something. Resolves to the answer, or throws with a message to show. */
+export async function ask<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+    const res = await requester(cmd, args);
+    if (!res.ok) throw new Error(res.error || "The VoiceCaptions app didn't answer.");
+    return res.result as T;
+}
+
+export async function refresh() {
+    try {
+        const s = await ask<Omit<AppState, "connected" | "authed" | "oldApp">>("state");
+        changed({ ...s, authed: true, oldApp: false });
+    } catch { /* the next hello tries again */ }
+}
+
+/** Called for each message from the app that isn't a caption. */
+export function handleAppMessage(raw: { type: string; app?: string; authed?: boolean; msg?: any; }) {
+    if (raw.type === "hello") {
+        changed({ authed: !!raw.authed, version: raw.app ?? "" });
+        if (raw.authed) void refresh();
+        return;
+    }
+    if (raw.type !== "app" || !raw.msg) return;
+    const m = raw.msg;
+    switch (m.type) {
+        case "settings": changed({ settings: m.settings }); break;
+        case "models": changed({ models: m.models }); break;
+        case "update": changed({ update: m.update }); break;
+        case "state": changed({ state: m.state }); break;
+        case "session": changed({ session: m.session, sessions: m.sessions ?? app.sessions }); break;
+        case "log": changed({ log: [...app.log.slice(-99), m.line] }); break;
+    }
+}
+
+let helloTimer: ReturnType<typeof setTimeout> | undefined;
+/** Connection state from the drain loop. An app that never says hello is older than 0.6. */
+export function setConnected(connected: boolean) {
+    if (connected === app.connected) return;
+    clearTimeout(helloTimer);
+    if (!connected) {
+        changed({ ...empty() });
+        return;
+    }
+    changed({ connected: true });
+    helloTimer = setTimeout(() => { if (app.connected && !app.version) changed({ oldApp: true }); }, 4000);
+}

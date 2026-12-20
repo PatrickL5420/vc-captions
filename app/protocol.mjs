@@ -9,11 +9,21 @@
 //       { type: "user-left", userId }
 //       { type: "voice", channel: { id, name, guildId, guildName } | null }   the call you're in
 //       { type: "set-captions", on }   the Transcribe button: turn captions on or off
+//       { type: "hello", plugin, token }   plugin 0.6+: its version and the app's token
+//           (from <data>/plugin-token). Without the token, only the messages above work.
+//       { type: "request", id, cmd, args }   needs the token. cmd: "state", "save",
+//           "download", "cancel", "remove", "list-sessions", "load-session", "search",
+//           "open-session", "open-data", "open-logs", "check-update", "install-update",
+//           "restart", "start", "stop"
 //
 // App -> plugin, newline-delimited JSON:
 //   { type: "caption", userId, text, final }
 //   { type: "captions", on, state, error }   plugin only sends audio while captions are on
 //   { type: "error", message }
+//   { type: "hello", app, authed }   answer to the plugin's hello
+//   { type: "response", id, ok, result | error }   answer to a request
+//   { type: "app", msg }   with the token: changes the app announces (settings, models,
+//       update, state, session, sessions, log), the same messages its page gets
 
 export const FRAME_AUDIO = 1;
 export const FRAME_JSON = 2;

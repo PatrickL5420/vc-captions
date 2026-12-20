@@ -247,6 +247,11 @@ jobs:
         working-directory: vencord
         run: pnpm build
 
+      - name: Check the plugin's version constant matches package.json
+        run: |
+          want=$(jq -r .version vc-captions/plugin/package.json)
+          grep -q "PLUGIN_VERSION = \"$want\"" vc-captions/plugin/voiceCaptions/version.ts || { echo "version.ts doesn't say $want"; cat vc-captions/plugin/voiceCaptions/version.ts; exit 1; }
+
       - name: Check the plugin made it into the build
         working-directory: vencord/dist
         run: |
@@ -328,6 +333,9 @@ jobs:
           notes() {
             if [ "$1" = app ]; then
               echo "Download **VoiceCaptions-Setup-${2#v}.exe** and run it. Copies installed with an earlier setup update themselves from the app."
+              # Installed apps read this line and wait for the plugin before updating.
+              min=$(jq -r '.voicecaptions.minPlugin // empty' app/package.json)
+              if [ -n "$min" ]; then echo; echo "Requires plugin $min or newer."; fi
             else
               echo "Vencord build with the VoiceCaptions plugin. See the README for how to use it with Vesktop."
             fi

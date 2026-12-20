@@ -6,8 +6,9 @@
 
 import { spawn } from "child_process";
 import type { IpcMainInvokeEvent } from "electron";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { createConnection, Socket } from "net";
+import { homedir } from "os";
 import { join } from "path";
 
 const FRAME_AUDIO = 1;
@@ -20,6 +21,35 @@ let lastError = "";
 let inbox: unknown[] = [];
 let pending = "";
 
+// Requests (plugin 0.6+): answered by id, so they don't go through the inbox.
+interface Answer { ok: boolean; result?: unknown; error?: string; }
+const waiting = new Map<number, { resolve(a: Answer): void; timer: ReturnType<typeof setTimeout>; }>();
+let nextRequest = 1;
+const REQUEST_TIMEOUT = 20_000;
+
+function failWaiting(error: string) {
+    for (const [id, w] of waiting) {
+        clearTimeout(w.timer);
+        w.resolve({ ok: false, error });
+        waiting.delete(id);
+    }
+}
+
+/** The app's token (written by the app in its data folder), which unlocks settings and history. */
+function readToken() {
+    const dirs = [
+        process.env.APPDATA && join(process.env.APPDATA, "VoiceCaptions"),
+        join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "VoiceCaptions"),
+    ].filter((d): d is string => !!d);
+    for (const dir of dirs) {
+        try {
+            const t = readFileSync(join(dir, "plugin-token"), "utf8").trim();
+            if (/^[0-9a-f]{64}$/.test(t)) return t;
+        } catch { /* try the next */ }
+    }
+    return null;
+}
+
 function frame(type: number, payload: Buffer) {
     const header = Buffer.alloc(5);
     header.writeUInt32BE(payload.length + 1, 0);
@@ -27,7 +57,7 @@ function frame(type: number, payload: Buffer) {
     return Buffer.concat([header, payload]);
 }
 
-export function connect(_: IpcMainInvokeEvent, port: number) {
+export function connect(_: IpcMainInvokeEvent, port: number, pluginVersion = "") {
     if (socket) return connected;
     const s = createConnection({ host: "127.0.0.1", port });
     socket = s;
@@ -35,6 +65,8 @@ export function connect(_: IpcMainInvokeEvent, port: number) {
     s.on("connect", () => {
         connected = true;
         lastError = "";
+        // Say who we are; with the token, the app also answers requests.
+        s.write(frame(FRAME_JSON, Buffer.from(JSON.stringify({ type: "hello", plugin: pluginVersion, token: readToken() }), "utf8")));
     });
     s.on("data", data => {
         pending += data.toString("utf8");
@@ -44,7 +76,15 @@ export function connect(_: IpcMainInvokeEvent, port: number) {
             pending = pending.slice(nl + 1);
             if (!line) continue;
             try {
-                inbox.push(JSON.parse(line));
+                const msg = JSON.parse(line);
+                if (msg?.type === "response" && waiting.has(msg.id)) {
+                    const w = waiting.get(msg.id)!;
+                    waiting.delete(msg.id);
+                    clearTimeout(w.timer);
+                    w.resolve({ ok: !!msg.ok, result: msg.result, error: msg.error });
+                    continue;
+                }
+                inbox.push(msg);
                 if (inbox.length > MAX_INBOX) inbox.splice(0, inbox.length - MAX_INBOX);
             } catch { /* ignore malformed line */ }
         }
@@ -55,6 +95,7 @@ export function connect(_: IpcMainInvokeEvent, port: number) {
             socket = null;
             connected = false;
             pending = "";
+            failWaiting("The VoiceCaptions app closed the connection.");
         }
     });
     return false;
@@ -81,7 +122,46 @@ export function drain(_: IpcMainInvokeEvent) {
     return { connected, lastError, messages };
 }
 
+/** Asks the app something (plugin 0.6+, needs the token). Never throws. */
+export function request(_: IpcMainInvokeEvent, cmd: string, args: Record<string, unknown> = {}): Promise<Answer> {
+    if (!socket || !connected) return Promise.resolve({ ok: false, error: "The VoiceCaptions app isn't running." });
+    const id = nextRequest++;
+    return new Promise(resolve => {
+        const timer = setTimeout(() => {
+            waiting.delete(id);
+            resolve({ ok: false, error: "The VoiceCaptions app didn't answer." });
+        }, REQUEST_TIMEOUT);
+        waiting.set(id, { resolve, timer });
+        socket!.write(frame(FRAME_JSON, Buffer.from(JSON.stringify({ type: "request", id, cmd, args }), "utf8")));
+    });
+}
+
+/** The newest plugin release on GitHub, for the "plugin update available" notice. */
+export async function latestPluginRelease(_: IpcMainInvokeEvent) {
+    try {
+        const res = await fetch("https://api.github.com/repos/PatrickL5420/vc-captions/releases?per_page=30", {
+            headers: { Accept: "application/vnd.github+json", "User-Agent": "VoiceCaptions-plugin" },
+        });
+        if (!res.ok) return null;
+        let best: { version: string; url: string; } | null = null;
+        const newer = (a: string, b: string) => {
+            const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+            for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i];
+            return false;
+        };
+        for (const r of await res.json() as { tag_name?: string; html_url?: string; draft?: boolean; prerelease?: boolean; }[]) {
+            const m = /^plugin-v(\d+\.\d+\.\d+)$/.exec(r.tag_name ?? "");
+            if (!m || r.draft || r.prerelease) continue;
+            if (!best || newer(m[1], best.version)) best = { version: m[1], url: r.html_url ?? "" };
+        }
+        return best;
+    } catch {
+        return null;
+    }
+}
+
 export function disconnect(_: IpcMainInvokeEvent) {
+    failWaiting("Disconnected.");
     socket?.destroy();
     socket = null;
     connected = false;

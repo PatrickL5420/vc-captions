@@ -226,3 +226,74 @@ test("the Transcribe button in Discord turns captions off and on", { skip: !hasM
     d.socket.destroy();
     c.ws.close();
 });
+
+/** Plugin 0.6+: a request over the Discord connection, answered by id. */
+function requester(d) {
+    let next = 1;
+    return (cmd, params = {}) => {
+        const id = next++;
+        d.socket.write(encodeControl({ type: "request", id, cmd, args: params }));
+        return until(() => d.messages.some(m => m.type === "response" && m.id === id))
+            .then(() => d.messages.find(m => m.type === "response" && m.id === id));
+    };
+}
+
+test("without the app's token, the plugin gets captions but not settings or history", async () => {
+    const d = fakeDiscord();
+    await d.ready;
+    d.socket.write(encodeControl({ type: "hello", plugin: "0.6.0", token: "0".repeat(64) }));
+    await until(() => d.messages.some(m => m.type === "hello"));
+    assert.equal(d.messages.find(m => m.type === "hello").authed, false);
+    const res = await requester(d)("state");
+    assert.equal(res.ok, false);
+    assert.match(res.error, /token/);
+    assert.equal(JSON.stringify(d.messages).includes("deepgramKey"), false);
+    d.socket.destroy();
+});
+
+test("with the app's token, the plugin reads and changes settings, and reads history", async () => {
+    const token = readFileSync(join(dataDir, "plugin-token"), "utf8").trim();
+    assert.match(token, /^[0-9a-f]{64}$/);
+    const d = fakeDiscord();
+    await d.ready;
+    d.socket.write(encodeControl({ type: "hello", plugin: "0.6.0", token }));
+    await until(() => d.messages.some(m => m.type === "hello"));
+    const hello = d.messages.find(m => m.type === "hello");
+    assert.equal(hello.authed, true);
+    assert.match(hello.app, /^\d+\.\d+\.\d+$/);
+    const ask = requester(d);
+
+    const state = await ask("state");
+    assert.equal(state.ok, true);
+    assert.equal(state.result.version, hello.app);
+    assert.ok(state.result.models.some(m => m.kind === "speech"));
+    assert.ok(Array.isArray(state.result.sessions));
+
+    // A key goes in, only its last four characters come back, and the change is announced.
+    const mark = d.messages.length;
+    const saved = await ask("save", { settings: { deepgramKey: "plugin-key-9876", saveSessions: true } });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.result.keyHint, "9876");
+    await until(() => d.messages.slice(mark).some(m => m.type === "app" && m.msg.type === "settings"));
+    assert.equal(JSON.stringify(d.messages).includes("plugin-key"), false);
+    assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).deepgramKey, "plugin-key-9876");
+
+    const list = await ask("list-sessions");
+    assert.equal(list.ok, true);
+    if (list.result.length) {
+        const one = await ask("load-session", { id: list.result[0].id });
+        assert.equal(one.ok, true);
+        assert.ok(Array.isArray(one.result.lines));
+    }
+    const missing = await ask("load-session", { id: "2000/2000-01-01/nothing" });
+    assert.equal(missing.ok, false);
+    const search = await ask("search", { query: "zzzz-not-said" });
+    assert.deepEqual(search.result, []);
+    assert.equal((await ask("no-such-thing")).ok, false);
+
+    // The app remembers the plugin's version, for updates that need a newer plugin.
+    await until(() => existsSync(join(dataDir, "plugin-version.txt")));
+    assert.equal(readFileSync(join(dataDir, "plugin-version.txt"), "utf8"), "0.6.0");
+    await ask("save", { clearKey: true, settings: {} });
+    d.socket.destroy();
+});

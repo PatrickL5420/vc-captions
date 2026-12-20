@@ -19,14 +19,16 @@ import { parseArgs } from "node:util";
 
 import { WebSocketServer } from "ws";
 
-import { writeLogFile } from "./core/log.mjs";
+import { writeFileAtomic } from "./core/fsutil.mjs";
+import { LOG_DIR, writeLogFile } from "./core/log.mjs";
+import { pluginToken } from "./core/token.mjs";
 import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUATION, removeModel } from "./core/models.mjs";
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
-import { canSelfUpdate, checkForUpdate, cleanOldVersions, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
+import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
 
 const { values: args } = parseArgs({
     options: {
@@ -78,6 +80,8 @@ async function runDetached() {
 const migrated = migrateOldData();
 let settings = loadSettings();
 const service = new CaptionService();
+service.token = pluginToken();
+service.appVersion = VERSION;
 const recorder = new Recorder(service, SESSIONS_DIR, {
     enabled: () => settings.saveSessions,
     engineName: () => service.engine?.name ?? null,
@@ -87,10 +91,76 @@ const clients = new Set();
 const recentLog = [];
 let update = { checking: false, info: null, error: "", installing: null, ready: false };
 
+// Discord plugins that connected with the app's token (plugin 0.6+): they get the same
+// announcements as the page, wrapped as { type: "app", msg }. Not captions or levels:
+// the plugin has its own caption channel.
+const pluginClients = new Map(); // id -> send
+const PLUGIN_PUSH = new Set(["settings", "models", "update", "state", "session", "log"]);
+
 function broadcast(msg) {
     const data = JSON.stringify(msg);
     for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(data);
+    if (PLUGIN_PUSH.has(msg.type)) for (const send of pluginClients.values()) send({ type: "app", msg });
 }
+
+/** Everything the plugin's screens need, in one answer. */
+function appSnapshot() {
+    return {
+        version: VERSION,
+        state: service.snapshot(),
+        settings: publicSettings(),
+        models: modelsState(),
+        session: recorder.current(),
+        sessions: recorder.store.list(),
+        update: updateState(),
+        log: recentLog.slice(-100),
+        dataDir: DATA_DIR,
+    };
+}
+
+// The newest plugin seen, so an update that needs a newer plugin can wait for it.
+// "0.0.0" means a plugin from before 0.6, which doesn't say its version.
+const PLUGIN_VERSION_FILE = join(DATA_DIR, "plugin-version.txt");
+let pluginVersion = (() => { try { return readFileSync(PLUGIN_VERSION_FILE, "utf8").trim() || null; } catch { return null; } })();
+function notePluginVersion(v) {
+    if (v === pluginVersion) return;
+    pluginVersion = v;
+    try { writeFileAtomic(PLUGIN_VERSION_FILE, v); } catch { /* not important */ }
+    broadcast({ type: "update", update: updateState() });
+}
+
+/** Requests from the plugin (with the token). Returns the answer, or throws. */
+async function handlePluginRequest(request) {
+    // The request's own id is separate from its arguments (which can have an id too).
+    const msg = { ...(request.args && typeof request.args === "object" ? request.args : {}), cmd: String(request.cmd ?? "") };
+    switch (msg.cmd) {
+        case "state": return appSnapshot();
+        case "save": await handleCommand(null, msg); return publicSettings();
+        case "list-sessions": return recorder.store.list({ refresh: true });
+        case "load-session": {
+            const live = recorder.current();
+            const meta = live?.id === msg.id ? live : recorder.store.list().find(x => x.id === msg.id);
+            if (!meta) throw new Error("That session isn't there any more.");
+            return { meta, lines: recorder.store.read(msg.id) };
+        }
+        case "search": return (await recorder.store.search(String(msg.query ?? ""))) ?? null;
+        case "check-update": await checkUpdate(); return updateState();
+        case "open-logs": mkdirSync(LOG_DIR, { recursive: true }); openPath(LOG_DIR); return true;
+        // These report back through announcements (download progress, update progress).
+        case "start": case "stop": case "download": case "cancel": case "remove":
+        case "open-session": case "open-data": case "install-update": case "restart": case "open-releases":
+            void handleCommand(null, msg).catch(e => log(`Error: ${e.message}`));
+            return true;
+        default: throw new Error(`Unknown request: ${msg.cmd}`);
+    }
+}
+
+service.on("plugin-authed", ({ id, send }) => pluginClients.set(id, send));
+service.on("plugin-closed", id => pluginClients.delete(id));
+service.on("plugin-version", notePluginVersion);
+service.on("plugin-request", ({ msg, reply }) => {
+    handlePluginRequest(msg).then(result => reply(true, result), e => reply(false, e.message));
+});
 
 function log(message) {
     const line = `${new Date().toLocaleTimeString()}  ${message}`;
@@ -129,6 +199,7 @@ function modelsState() {
             id: m.id,
             kind: m.kind ?? "speech",
             name: m.name,
+            description: m.description ?? "",
             downloadMB: m.downloadMB,
             installed: isInstalled(m.id),
             download: d ? { received: d.received, total: d.total, unpacking: !!d.unpacking, error: d.error ?? "" } : null,
@@ -136,9 +207,16 @@ function modelsState() {
     });
 }
 
+/** The plugin version an available update needs, if the plugin seen here is older. */
+function needsPlugin() {
+    const required = update.info?.available ? update.info.requiresPlugin : null;
+    if (!required || !pluginVersion) return null;
+    return compareVersions(pluginVersion, required) < 0 ? required : null;
+}
+
 function updateState() {
     const { checking, info, error, installing, ready } = update;
-    return { checking, info, error, installing, ready, canSelfUpdate: canSelfUpdate(), page: info?.page ?? releasesPage() };
+    return { checking, info, error, installing, ready, canSelfUpdate: canSelfUpdate(), page: info?.page ?? releasesPage(), needsPlugin: needsPlugin() };
 }
 
 service.on("log", log);
@@ -257,6 +335,12 @@ async function checkUpdate() {
 
 async function runUpdate() {
     if (!update.info?.available || update.installing) return;
+    const plugin = needsPlugin();
+    if (plugin) {
+        update.error = `This update needs the Discord plugin ${plugin} or newer. Update the plugin first.`;
+        broadcast({ type: "update", update: updateState() });
+        return;
+    }
     update.installing = { received: 0, total: update.info.asset?.size ?? 0 };
     update.error = "";
     broadcast({ type: "update", update: updateState() });
@@ -311,7 +395,7 @@ async function restart() {
 }
 
 function sendTo(ws, msg) {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+    if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
 async function handleCommand(ws, msg) {

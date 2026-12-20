@@ -15,6 +15,7 @@ import { createServer } from "node:net";
 import { createDeepgramEngine } from "../engines/deepgram.mjs";
 import { createSherpaEngine } from "../engines/sherpa.mjs";
 import { FRAME_AUDIO, FRAME_JSON, FrameParser } from "../protocol.mjs";
+import { tokenMatches } from "./token.mjs";
 
 export const TEST_SPEAKER = "mic-test";
 
@@ -44,7 +45,11 @@ export class CaptionService extends EventEmitter {
         this.engine = null;
         this.server = null;
         this.port = 0;
-        this.plugins = new Map(); // socket -> { channel, sessions }
+        this.plugins = new Map(); // socket -> { channel, sessions, authed, version, id }
+        this.pluginIds = 0;
+        /** Set by the app: the plugin token and the app's version, for the hello. */
+        this.token = null;
+        this.appVersion = null;
         this.names = new Map([[TEST_SPEAKER, "Microphone test"]]);
         this.avatars = new Map();
         this.testSession = null;
@@ -173,7 +178,11 @@ export class CaptionService extends EventEmitter {
     }
 
     handlePlugin(socket) {
-        const plugin = { channel: null, sessions: new Map() };
+        const plugin = { channel: null, sessions: new Map(), authed: false, version: null, id: ++this.pluginIds };
+        const send = msg => this.sendTo(socket, msg);
+        // Plugins before 0.6 never say hello; remember that one connected.
+        const oldPlugin = setTimeout(() => { if (!plugin.version) this.emit("plugin-version", "0.0.0"); }, 5000);
+        oldPlugin.unref?.();
         this.plugins.set(socket, plugin);
         this.emit("discord", this.discord());
         this.log("Discord connected");
@@ -228,6 +237,19 @@ export class CaptionService extends EventEmitter {
                 } else if (msg.type === "set-captions") {
                     // The Transcribe button in Discord.
                     this.emit("captions-request", !!msg.on);
+                } else if (msg.type === "hello") {
+                    // Plugin 0.6+: its version, and the token that unlocks settings and history.
+                    plugin.version = typeof msg.plugin === "string" ? msg.plugin.slice(0, 32) : null;
+                    plugin.authed = !!this.token && tokenMatches(this.token, msg.token);
+                    send({ type: "hello", app: this.appVersion, authed: plugin.authed });
+                    if (plugin.version) this.emit("plugin-version", plugin.version);
+                    if (plugin.authed) this.emit("plugin-authed", { id: plugin.id, send });
+                    else this.log("Discord connected without the app's token: settings and history stay locked");
+                } else if (msg.type === "request") {
+                    const id = msg.id;
+                    const reply = (ok, value) => send(ok ? { type: "response", id, ok: true, result: value ?? null } : { type: "response", id, ok: false, error: String(value) });
+                    if (!plugin.authed) reply(false, "Not allowed: reconnect with the app's token.");
+                    else this.emit("plugin-request", { msg, reply });
                 }
             }
         });
@@ -243,8 +265,10 @@ export class CaptionService extends EventEmitter {
         socket.on("error", () => { });
         socket.on("close", () => {
             this.off("caption", onCaption);
+            clearTimeout(oldPlugin);
             for (const id of [...plugin.sessions.keys()]) closeSession(id);
             this.plugins.delete(socket);
+            if (plugin.authed) this.emit("plugin-closed", plugin.id);
             this.log("Discord disconnected");
             this.emit("discord", this.discord());
         });

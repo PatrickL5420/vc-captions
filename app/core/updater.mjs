@@ -148,6 +148,8 @@ export async function checkForUpdate({ signal } = {}) {
         // Without a checksum the app won't install it itself; the page offers the download instead.
         asset: asset && sum ? { url: asset.browser_download_url, size: asset.size, sha256Url: sum.browser_download_url } : null,
         page: best?.release.html_url ?? releasesPage(),
+        // Release notes can say "Requires plugin 1.0.0 or newer."; the app then waits for it.
+        requiresPlugin: /requires (?:the )?(?:discord )?plugin v?(\d+\.\d+\.\d+)/i.exec(best?.release.body ?? "")?.[1] ?? null,
     };
 }
 

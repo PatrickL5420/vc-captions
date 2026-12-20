@@ -1,40 +1,64 @@
 /*
  * VoiceCaptions: the Transcript button in Discord's title bar and the panel it opens,
- * docked on the right: this call's captions as Discord-style messages, with search,
- * copy, and a link to the app for older calls.
+ * docked on the right. Two tabs:
+ *   - Live: this call's captions as Discord-style messages (and setup help when
+ *     captions can't start yet).
+ *   - History: past calls saved by the app, search across all of them, and a call's
+ *     full transcript.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import ErrorBoundary from "@components/ErrorBoundary";
 import { copyToClipboard } from "@utils/clipboard";
 import { findComponentByCodeLazy } from "@webpack";
-import { ReactDOM, SelectedChannelStore, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState, useStateFromStores } from "@webpack/common";
-
+import { ReactDOM, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
-import { captions, TranscriptLine, useCaptions } from "./captions";
+import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
+import { SetupCard } from "./appui";
+import { useCaptions } from "./captions";
 
 // The same title bar button Vencord's own toolbox uses.
 const HeaderBarIcon = findComponentByCodeLazy(".HEADER_BAR_BADGE_BOTTOM,", 'position:"bottom"');
 
+type Tab = "live" | "history";
 let open = false;
+let tab: Tab = "live";
 const openListeners = new Set<() => void>();
-export function setPanelOpen(on: boolean) {
+export function setPanelOpen(on: boolean, which?: Tab) {
     open = on;
+    if (which) tab = which;
     openListeners.forEach(l => l());
 }
-function usePanelOpen() {
+function setTab(t: Tab) {
+    tab = t;
+    openListeners.forEach(l => l());
+}
+function usePanel() {
     const [, set] = useState(0);
     useEffect(() => {
         const l = () => set(n => n + 1);
         openListeners.add(l);
         return () => void openListeners.delete(l);
     }, []);
-    return open;
+    return { open, tab };
 }
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const fullFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+function dayLabel(t: number) {
+    const d = new Date(t).toDateString();
+    if (d === new Date().toDateString()) return "Today";
+    if (d === new Date(Date.now() - 86_400_000).toDateString()) return "Yesterday";
+    return dayFmt.format(t);
+}
+
+function duration(ms: number) {
+    const min = Math.round(ms / 60_000);
+    return min < 60 ? `${Math.max(1, min)} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+}
 
 function TranscriptIcon() {
     return (
@@ -42,6 +66,18 @@ function TranscriptIcon() {
             <path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h14V5H5Zm2 3h10v2H7V8Zm0 4h10v2H7v-2Zm0 4h6v2H7v-2Z" />
         </svg>
     );
+}
+
+function GearIcon() {
+    return (
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M10.56 1.1c-.46.05-.7.53-.64.98.18 1.16-.19 2.2-.98 2.53-.8.33-1.79-.15-2.49-1.1-.27-.36-.78-.52-1.14-.24-.77.59-1.45 1.27-2.04 2.04-.28.36-.12.87.24 1.14.96.7 1.43 1.7 1.1 2.49-.33.8-1.37 1.16-2.53.98-.45-.07-.93.18-.99.64a11.1 11.1 0 0 0 0 2.88c.06.46.54.7.99.64 1.16-.18 2.2.19 2.53.98.33.8-.14 1.79-1.1 2.49-.36.27-.52.78-.24 1.14.59.77 1.27 1.45 2.04 2.04.36.28.87.12 1.14-.24.7-.96 1.7-1.43 2.49-1.1.8.33 1.16 1.37.98 2.53-.07.45.18.93.64.99a11.1 11.1 0 0 0 2.88 0c.46-.06.7-.54.64-.99-.18-1.16.19-2.2.98-2.53.8-.33 1.79.14 2.49 1.1.27.36.78.52 1.14.24.77-.59 1.45-1.27 2.04-2.04.28-.36.12-.87-.24-1.14-.96-.7-1.43-1.7-1.1-2.49.33-.8 1.37-1.16 2.53-.98.45.07.93-.18.99-.64a11.1 11.1 0 0 0 0-2.88c-.06-.46-.54-.7-.99-.64-1.16.18-2.2-.19-2.53-.98-.33-.8.14-1.79 1.1-2.49.36-.27.52-.78.24-1.14a11.07 11.07 0 0 0-2.04-2.04c-.36-.28-.87-.12-1.14.24-.7.96-1.7 1.43-2.49 1.1-.8-.33-1.16-1.37-.98-2.53.07-.45-.18-.93-.64-.99a11.1 11.1 0 0 0-2.88 0ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" />
+        </svg>
+    );
+}
+
+function CloseIcon() {
+    return <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.3 5.3a1 1 0 1 1 1.4 1.4L13.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4L12 13.42l-5.3 5.3a1 1 0 0 1-1.4-1.42L10.58 12l-5.3-5.3a1 1 0 0 1 1.42-1.4L12 10.58l5.3-5.3Z" /></svg>;
 }
 
 function highlight(text: string, query: string) {
@@ -60,102 +96,104 @@ function highlight(text: string, query: string) {
     return parts;
 }
 
-function Avatar({ line }: { line: Pick<TranscriptLine, "avatar" | "name">; }) {
+function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     const [failed, setFailed] = useState(false);
-    if (line.avatar && !failed) {
-        return <img className="vc-captions-panel-avatar" src={line.avatar} alt="" draggable={false} onError={() => setFailed(true)} />;
+    if (avatar && !failed) {
+        return <img className="vc-captions-panel-avatar" src={avatar} alt="" draggable={false} onError={() => setFailed(true)} />;
     }
-    const initials = line.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase() || "?";
+    const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase() || "?";
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
 
-/** Consecutive lines from one person within 5 minutes share a header, as in chat. */
-function grouped(lines: TranscriptLine[], searching: boolean) {
-    return lines.map((l, i) => {
-        const prev = lines[i - 1];
-        const head = searching || !prev || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
-        return { l, head };
-    });
-}
+interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; }
 
-function TranscriptPanel({ onOpenApp }: { onOpenApp(): void; }) {
-    const store = useCaptions();
-    const [query, setQuery] = useState("");
-    const scroller = useRef<HTMLDivElement>(null);
-    const stick = useRef(true);
-    const q = query.trim();
-
-    const lines = store.transcript;
-    const shown = useMemo(
-        () => q ? lines.filter(l => l.text.toLowerCase().includes(q.toLowerCase()) || l.name.toLowerCase().includes(q.toLowerCase())) : lines,
-        [lines.length, lines[lines.length - 1], q]
-    );
-    const live = [...store.speakers.values()].filter(s => s.interim);
-
-    // Stay at the bottom while new captions arrive, unless you scrolled up to read.
-    useLayoutEffect(() => {
-        const el = scroller.current;
-        if (el && stick.current) el.scrollTop = el.scrollHeight;
-    });
-
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPanelOpen(false); };
-        document.addEventListener("keydown", onKey);
-        return () => document.removeEventListener("keydown", onKey);
-    }, []);
-
-    const copy = () => {
-        const text = shown.map(l => `[${timeFmt.format(l.t)}] ${l.name}: ${l.text}`).join("\n");
-        void copyToClipboard(text).then(() => showToast({ text: "Transcript copied", variant: "success" }));
-    };
-
+/** Lines as chat messages: one header per person per 5 minutes, like Discord. */
+function Messages({ lines, query = "", focus = null }: { lines: Line[]; query?: string; focus?: number | null; }) {
+    const focusRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => { focusRef.current?.scrollIntoView({ block: "center" }); }, [focus, lines.length > 0]);
+    let prevDay = "";
     return (
-        <aside className="vc-captions-panel" aria-label="Call transcript">
-            <header className="vc-captions-panel-head">
-                <TranscriptIcon />
-                <h2>Transcript</h2>
-                <div className="vc-captions-panel-actions">
-                    <button type="button" onClick={copy} disabled={!shown.length} title="Copy transcript">Copy</button>
-                    <button type="button" onClick={onOpenApp} title="All calls, saved by the VoiceCaptions app">Open app</button>
-                    <button type="button" className="vc-captions-panel-close" onClick={() => setPanelOpen(false)} aria-label="Close transcript" title="Close">
-                        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.3 5.3a1 1 0 1 1 1.4 1.4L13.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4L12 13.42l-5.3 5.3a1 1 0 0 1-1.4-1.42L10.58 12l-5.3-5.3a1 1 0 0 1 1.42-1.4L12 10.58l5.3-5.3Z" /></svg>
-                    </button>
-                </div>
-            </header>
-            <div className="vc-captions-panel-search">
-                <input type="search" placeholder="Search this call" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search transcript" />
-            </div>
-            <div
-                className="vc-captions-panel-scroller"
-                ref={scroller}
-                onScroll={e => {
-                    const el = e.currentTarget;
-                    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-                }}
-            >
-                {!lines.length && !live.length && (
-                    <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>
-                )}
-                {!!lines.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{q}”.</div>}
-                {grouped(shown, !!q).map(({ l, head }) => (
-                    <div key={l.id} className={head ? "vc-captions-msg vc-captions-msg-head" : "vc-captions-msg"}>
-                        {head
-                            ? <Avatar line={l} />
-                            : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
-                        <div className="vc-captions-msg-body">
-                            {head && (
-                                <div className="vc-captions-msg-meta">
-                                    <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, q)}</span>
-                                    <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
-                                </div>
-                            )}
-                            <div className="vc-captions-msg-text">{highlight(l.text, q)}</div>
+        <>
+            {lines.map((l, i) => {
+                const prev = lines[i - 1];
+                const day = new Date(l.t).toDateString();
+                const newDay = day !== prevDay;
+                prevDay = day;
+                const head = !!query || newDay || !prev || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
+                const focused = focus != null && l.t === focus;
+                return (
+                    <div key={l.key} ref={focused ? focusRef : undefined}>
+                        {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus"].filter(Boolean).join(" ")}>
+                            {head
+                                ? <Avatar name={l.name} avatar={l.avatar} />
+                                : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
+                            <div className="vc-captions-msg-body">
+                                {head && (
+                                    <div className="vc-captions-msg-meta">
+                                        <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, query)}</span>
+                                        <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
+                                    </div>
+                                )}
+                                <div className="vc-captions-msg-text">{highlight(l.text, query)}</div>
+                            </div>
                         </div>
                     </div>
-                ))}
+                );
+            })}
+        </>
+    );
+}
+
+function asText(lines: Line[]) {
+    return lines.map(l => `[${timeFmt.format(l.t)}] ${l.name}: ${l.text}`).join("\n");
+}
+
+function copy(lines: Line[]) {
+    void copyToClipboard(asText(lines)).then(() => showToast({ text: "Transcript copied", variant: "success" }));
+}
+
+/** Scroller that stays at the bottom while new lines arrive, unless you scrolled up. */
+function useStickyScroll(dep: unknown) {
+    const ref = useRef<HTMLDivElement>(null);
+    const stick = useRef(true);
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (el && stick.current) el.scrollTop = el.scrollHeight;
+    }, [dep]);
+    const onScroll = (e: { currentTarget: HTMLDivElement; }) => {
+        const el = e.currentTarget;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    };
+    return { ref, onScroll };
+}
+
+function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(lines: Line[] | null): void; }) {
+    const store = useCaptions();
+    const [query, setQuery] = useState("");
+    const q = query.trim().toLowerCase();
+    const all = store.transcript;
+    const shown: Line[] = useMemo(
+        () => all.filter(l => !q || l.text.toLowerCase().includes(q) || l.name.toLowerCase().includes(q)).map(l => ({ ...l, key: l.id })),
+        [all.length, all[all.length - 1], q]
+    );
+    const live = [...store.speakers.values()].filter(s => s.interim);
+    const scroll = useStickyScroll(store.version);
+    useEffect(() => setCopy(shown.length ? shown : null), [shown]);
+
+    return (
+        <>
+            <div className="vc-captions-panel-search">
+                <input type="search" placeholder="Search this call" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search this call" />
+            </div>
+            <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={scroll.onScroll}>
+                <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
+                {!all.length && !live.length && <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>}
+                {!!all.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{query.trim()}”.</div>}
+                <Messages lines={shown} query={q} />
                 {!q && live.map(s => (
                     <div key={`live-${s.userId}`} className="vc-captions-msg vc-captions-msg-head vc-captions-msg-live">
-                        <Avatar line={s} />
+                        <Avatar name={s.name} avatar={s.avatar} />
                         <div className="vc-captions-msg-body">
                             <div className="vc-captions-msg-meta">
                                 <span className="vc-captions-msg-name" style={{ color: s.color ?? undefined }}>{s.name}</span>
@@ -166,29 +204,174 @@ function TranscriptPanel({ onOpenApp }: { onOpenApp(): void; }) {
                     </div>
                 ))}
             </div>
+        </>
+    );
+}
+
+/** One past call, opened from History. */
+function SessionView({ meta, focus, onBack, setCopy }: { meta: SessionMeta; focus: number | null; onBack(): void; setCopy(lines: Line[] | null): void; }) {
+    const [lines, setLines] = useState<Line[] | null>(null);
+    const [error, setError] = useState("");
+    useEffect(() => {
+        let gone = false;
+        ask<{ meta: SessionMeta; lines: SessionLine[]; }>("load-session", { id: meta.id }).then(
+            r => {
+                if (gone) return;
+                const avatars = r.meta.avatars ?? {};
+                const out = r.lines.map((l, i) => ({ ...l, key: i, avatar: avatars[l.userId] ?? null }));
+                setLines(out);
+                setCopy(out.length ? out : null);
+            },
+            e => !gone && setError(e.message)
+        );
+        return () => { gone = true; setCopy(null); };
+    }, [meta.id]);
+    const end = meta.end ?? (meta as { lastLine?: number; }).lastLine ?? meta.start;
+    return (
+        <>
+            <div className="vc-captions-session-head">
+                <button type="button" className="vc-captions-btn small" onClick={onBack}>← All calls</button>
+                <div className="vc-captions-row-text">
+                    <span>{meta.title}</span>
+                    <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
+                </div>
+                <button type="button" className="vc-captions-btn small" title="Show this call's files" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}>Folder</button>
+            </div>
+            <div className="vc-captions-panel-scroller">
+                {error && <div className="vc-captions-panel-empty">{error}</div>}
+                {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
+                {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
+                {lines && <Messages lines={lines} focus={focus} />}
+            </div>
+        </>
+    );
+}
+
+function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(lines: Line[] | null): void; }) {
+    const app = useApp();
+    const [query, setQuery] = useState("");
+    const [hits, setHits] = useState<SearchHit[] | null>(null);
+    const [opened, setOpened] = useState<{ meta: SessionMeta; focus: number | null; } | null>(null);
+    const q = query.trim();
+
+    useEffect(() => { void ask("list-sessions").catch(() => { }); setCopy(null); }, []);
+    useEffect(() => {
+        if (!q) { setHits(null); return; }
+        setHits(null);
+        const t = setTimeout(() => {
+            ask<SearchHit[] | null>("search", { query: q }).then(h => { if (h) setHits(h); }, () => setHits([]));
+        }, 250);
+        return () => clearTimeout(t);
+    }, [q]);
+
+    if (!app.authed) {
+        return <div className="vc-captions-panel-scroller"><div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div></div>;
+    }
+    if (opened) return <SessionView meta={opened.meta} focus={opened.focus} onBack={() => setOpened(null)} setCopy={setCopy} />;
+
+    const sessions = app.sessions;
+    const byId = new Map(sessions.map(s => [s.id, s]));
+    let lastDay = "";
+    return (
+        <>
+            <div className="vc-captions-panel-search">
+                <input type="search" placeholder="Search all calls" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search all calls" />
+            </div>
+            <div className="vc-captions-panel-scroller">
+                {q
+                    ? <>
+                        {hits === null && <div className="vc-captions-panel-empty">Searching…</div>}
+                        {hits?.length === 0 && <div className="vc-captions-panel-empty">Nothing matches “{q}”.</div>}
+                        {hits?.map((h, i) => (
+                            <button key={i} type="button" className="vc-captions-hit" onClick={() => {
+                                const meta = byId.get(h.session) ?? { id: h.session, title: h.title, start: h.start, end: null, lines: 0 };
+                                setOpened({ meta, focus: h.t });
+                            }}>
+                                <small>{h.title} · {dayLabel(h.t)}, {timeFmt.format(h.t)}</small>
+                                <span><b>{highlight(h.name, q)}</b> {highlight(h.text, q)}</span>
+                            </button>
+                        ))}
+                    </>
+                    : <>
+                        {!sessions.length && (
+                            <div className="vc-captions-panel-empty">
+                                {app.settings?.saveSessions === false ? "Saving sessions is off, so calls aren't kept. Turn it on in VoiceCaptions' settings." : "Calls you caption are saved here."}
+                            </div>
+                        )}
+                        {sessions.map(s => {
+                            const day = dayLabel(s.start);
+                            const showDay = day !== lastDay;
+                            lastDay = day;
+                            const live = app.session?.id === s.id;
+                            const end = s.end ?? (s as { lastLine?: number; }).lastLine ?? s.start;
+                            const names = Object.values(s.participants ?? {});
+                            return (
+                                <div key={s.id}>
+                                    {showDay && <div className="vc-captions-history-day">{day}</div>}
+                                    <button type="button" className="vc-captions-session" onClick={() => setOpened({ meta: s, focus: null })}>
+                                        <span className="vc-captions-row-text">
+                                            <span>{s.title}{live && <em className="vc-captions-live-badge">Live</em>}</span>
+                                            <small>{timeFmt.format(s.start)} · {duration(end - s.start)} · {s.lines} lines{names.length ? ` · ${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}` : ""}</small>
+                                        </span>
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </>}
+            </div>
+        </>
+    );
+}
+
+function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
+    const { tab: current } = usePanel();
+    const [copyLines, setCopy] = useState<Line[] | null>(null);
+
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPanelOpen(false); };
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+    }, []);
+
+    return (
+        <aside className="vc-captions-panel" aria-label="VoiceCaptions">
+            <header className="vc-captions-panel-head">
+                <TranscriptIcon />
+                <div className="vc-captions-tabs" role="tablist">
+                    {(["live", "history"] as const).map(t => (
+                        <button key={t} type="button" role="tab" aria-selected={current === t} className={current === t ? "on" : ""} onClick={() => setTab(t)}>
+                            {t === "live" ? "Live" : "History"}
+                        </button>
+                    ))}
+                </div>
+                <div className="vc-captions-panel-actions">
+                    <button type="button" onClick={() => copyLines && copy(copyLines)} disabled={!copyLines} title="Copy transcript">Copy</button>
+                    <button type="button" className="vc-captions-panel-icon" onClick={onOpenSettings} aria-label="VoiceCaptions settings" title="Settings"><GearIcon /></button>
+                    <button type="button" className="vc-captions-panel-icon" onClick={() => setPanelOpen(false)} aria-label="Close" title="Close"><CloseIcon /></button>
+                </div>
+            </header>
+            {current === "live"
+                ? <LiveTab onOpenSettings={onOpenSettings} setCopy={setCopy} />
+                : <HistoryTab onOpenSettings={onOpenSettings} setCopy={setCopy} />}
         </aside>
     );
 }
 
-/** The title bar button. Shown only while you're in a call; opens and closes the panel. */
-function TranscriptButtonInner({ onOpenApp }: { onOpenApp(): void; }) {
-    const isOpen = usePanelOpen();
-    const inCall = useStateFromStores([SelectedChannelStore], () => !!SelectedChannelStore.getVoiceChannelId());
-    useEffect(() => {
-        if (!inCall && !captions.transcript.length) setPanelOpen(false);
-    }, [inCall]);
-    if (!inCall && !isOpen) return null;
+/** The title bar button: opens and closes the panel. */
+function TranscriptButtonInner({ onOpenSettings, visible }: { onOpenSettings(): void; visible: boolean; }) {
+    const { open: isOpen } = usePanel();
+    if (!visible && !isOpen) return null;
     return (
         <>
             <HeaderBarIcon
                 className="vc-captions-header-btn"
                 onClick={() => setPanelOpen(!isOpen)}
-                tooltip={isOpen ? "Hide transcript" : "Transcript"}
+                tooltip={isOpen ? "Hide VoiceCaptions" : "VoiceCaptions"}
                 icon={TranscriptIcon}
                 selected={isOpen}
             />
             {isOpen && ReactDOM.createPortal(
-                <ErrorBoundary noop><TranscriptPanel onOpenApp={onOpenApp} /></ErrorBoundary>,
+                <ErrorBoundary noop><TranscriptPanel onOpenSettings={onOpenSettings} /></ErrorBoundary>,
                 document.body
             )}
         </>

@@ -20,12 +20,14 @@ It has two parts, released separately:
 ## Install the app (Windows)
 
 1. Download `VoiceCaptions-Setup-….exe` from the latest **VoiceCaptions** release on the [Releases page](../../releases) and run it. It installs for your Windows account only, so it doesn't ask for admin rights. Node.js is included.
-2. VoiceCaptions opens in your browser. Choose how to recognize speech:
+2. Install the plugin (below), then set VoiceCaptions up from Discord: click the **VoiceCaptions** button in Discord's title bar (top right), or open VoiceCaptions' plugin settings. Choose how to recognize speech:
    - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time. See [Local models](#local-models) to pick one.
-   - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit.
-3. Click **Start captions**, or use the **Transcribe** button in Discord. To check it works without Discord, click the microphone button at the top and talk.
+   - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit. The key stays in the app on your PC; Discord only ever sees its last four characters.
+3. Use the **Transcribe** button next to Mute in Discord. To check it works without a call, use **Test microphone** in the plugin settings and talk.
 
-Start it again from the Start menu. VoiceCaptions runs in the background with an icon in the notification area (by the clock): click it to open the app, or right-click it to turn captions on or off or to quit. Its log is in `%APPDATA%\VoiceCaptions\logs`.
+The app does the speech recognition and runs in the background with an icon in the notification area (by the clock): right-click it to turn captions on or off or to quit. Start it from the Start menu, or let the Transcribe button start it. Its log is in `%APPDATA%\VoiceCaptions\logs`.
+
+> **The app's own page is going away.** Everything it does is now in Discord (plugin 0.6 or newer). Until VoiceCaptions 1.0 you can still open it by clicking the tray icon. A future update that removes it waits until your plugin is new enough, so you won't be left without settings.
 
 ### Local models
 
@@ -69,7 +71,7 @@ sessions\
         session.json       channel, server, start and end time, who spoke
 ```
 
-In the app, the **Sessions** list on the right shows past calls by date. Click one to read it. Above the transcript you can search its text, names or times, limit it to a time range or one speaker, and sort oldest or newest first. **Search all sessions** finds words in every call; click a result to jump to that line. The folder buttons open session folders in Explorer.
+In Discord, the VoiceCaptions panel's **History** tab lists past calls by date, with who spoke. Click one to read it, or search every call at once and click a result to jump to that line. **Folder** opens a call's files in Explorer.
 
 Turn off **Save sessions** to keep nothing. Uninstalling VoiceCaptions leaves `%APPDATA%\VoiceCaptions` (settings, sessions and downloaded models) in place; delete it yourself if you want them gone.
 
@@ -89,9 +91,18 @@ The plugin adds a **Transcribe** button between Mute and Deafen at the bottom le
 - **Caption box:** floats over Discord with each person's avatar, their name in their server role colour, and a green ring while they talk. It uses Discord's theme colours (dark, light or custom) and follows Discord's font scaling. Each person gets at most two lines, newest words last; words still being recognised are fainter.
 - **Call tiles:** in the call view (and the pop-out call), each person's words appear on their tile. The caption box hides while tiles are on screen.
 - **Voice channel list:** under each person's name in the channel list, a faded line of their latest words, so you can follow the call while reading a text channel.
-- **Transcript:** while you're in a call, a **Transcript** button appears in Discord's title bar (top right). It opens a panel with everything said in this call so far, styled like chat, with search and copy. **Open app** goes to the VoiceCaptions app for older calls.
+- **VoiceCaptions panel:** the **VoiceCaptions** button in Discord's title bar (top right) opens a panel with two tabs. **Live** shows everything said in the current call, styled like chat, with search and copy; if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
 
-If you're in a call and the VoiceCaptions app isn't running, a notification offers **Start captions** (once per Discord session). If the app stops while captions are on, Discord shows a message.
+### Settings in Discord
+
+VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app's settings: This PC or Deepgram, models with download progress, Punctuation, Accurate finals, the Deepgram key, Save sessions, captions on when the app starts, updates, **Test microphone**, **Open log folder** and **Copy diagnostics**. They need app 0.6 or newer; the plugin connects to it with a key the app keeps in its data folder, so other programs can't change your settings.
+
+### Notifications
+
+- In a call with the app not running: **Start captions** (once per Discord session).
+- The app stops while captions are on: a message.
+- A new app version: click to update, then to restart. If it needs a newer plugin, you're told to update the plugin first.
+- A new plugin version: a link to the download (checked twice a day). Plugin updates aren't automatic: replace your Vencord folder with the new zip and restart Vesktop.
 
 ### Plugin settings
 
@@ -103,6 +114,7 @@ If you're in a call and the VoiceCaptions app isn't running, a notification offe
 | Caption yourself | Opens a second capture of your mic. Skipped while you're muted. |
 | Speech threshold | Level that counts as speech. Raise it if noise gets captioned; lower it if quiet people are missed. |
 | Show interim | Shows words as they're recognized, before the sentence is final |
+| Title bar button | Shows the VoiceCaptions button in Discord's title bar all the time (it always shows during a call) |
 | Tile captions | Shows captions on each person's tile in the call view |
 | List captions | Shows each person's latest words under their name in the voice channel list |
 | Position, font size, speakers shown, linger | How the caption box looks; linger also applies to tiles and the list |
@@ -171,8 +183,8 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 ### Files
 
-- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles and in the voice channel list, `panel.tsx` the Transcript button and panel, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
-- `app/app.mjs`, `app/ui/index.html`: the app and its page.
+- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles and in the voice channel list, `panel.tsx` the title bar button and the Live/History panel, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
+- `app/app.mjs`, `app/ui/index.html`: the app and its page (the page goes away in 1.0; the plugin talks to the app over the same connection as the audio, see `app/protocol.mjs`).
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
 - `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation; accurate finals run Parakeet in a second one, `refine-worker.mjs`). Each needs only `createSession(userId, emit)`, so adding another is straightforward.

@@ -17,21 +17,41 @@ import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { openPluginModal } from "@components/settings/tabs/plugins/PluginModal";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType, PluginNative } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
-import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, useStateFromStores } from "@webpack/common";
 
 import { GateOptions, SpeakerTap } from "./audio";
+import { getApp, handleAppMessage, setConnected, setRequester, useApp } from "./appstate";
+import { actions, AppSettingsPanel } from "./appui";
 import { captions, Who } from "./captions";
 import { CaptionOverlay } from "./overlay";
 import { configureInline, onTilesChanged, TileCaption, VoiceUserCaption } from "./inline";
 import { setPanelOpen, TranscriptButton } from "./panel";
+import { PLUGIN_VERSION } from "./version";
 
 const Native = VencordNative.pluginHelpers.VoiceCaptions as PluginNative<typeof import("./native")>;
 const logger = new Logger("VoiceCaptions");
 
 const settings = definePluginSettings({
+    app: {
+        type: OptionType.COMPONENT,
+        description: "The VoiceCaptions app's settings",
+        component: () => <ErrorBoundary noop><AppSettingsPanel /></ErrorBoundary>,
+    },
+    titleBarButton: {
+        type: OptionType.BOOLEAN,
+        description: "Show the VoiceCaptions button (Live captions and History) in Discord's title bar",
+        default: true,
+    },
+    lastPluginNotice: {
+        type: OptionType.STRING,
+        description: "Newest plugin version you were told about",
+        default: "",
+        hidden: true,
+    },
     appPort: {
         type: OptionType.NUMBER,
         description: "Port of the VoiceCaptions app",
@@ -288,7 +308,7 @@ function scan() {
 
     if (Date.now() - lastConnectAttempt > (pendingStart ? 1000 : 3000) && !appConnected) {
         lastConnectAttempt = Date.now();
-        void Native.connect(settings.store.appPort);
+        void Native.connect(settings.store.appPort, PLUGIN_VERSION);
     }
 
     reportVoice();
@@ -305,16 +325,18 @@ function scan() {
         } catch (e) {
             logger.error("Could not read voice outputs", e);
         }
-
-        if (settings.store.captionSelf && !MediaEngineStore.isSelfMute()) {
-            void ensureSelfStream();
-            const track = selfStream && liveTrack(selfStream);
-            const me = UserStore.getCurrentUser();
-            if (track && me) wanted.set(SELF_KEY, { userId: me.id, stream: selfStream!, track });
-        }
     }
 
-    if (!settings.store.captionSelf || !inCall || !captionsOn) {
+    // Your own mic: "Caption yourself" in a call, or the microphone test anywhere.
+    const testingMic = micTestUntil > Date.now();
+    if (captionsOn && (testingMic || (inCall && settings.store.captionSelf && !MediaEngineStore.isSelfMute()))) {
+        void ensureSelfStream();
+        const track = selfStream && liveTrack(selfStream);
+        const me = UserStore.getCurrentUser();
+        if (track && me) wanted.set(SELF_KEY, { userId: me.id, stream: selfStream!, track });
+    }
+
+    if (!testingMic && (!settings.store.captionSelf || !inCall || !captionsOn)) {
         if (selfStream) releaseSelfStream();
     }
 
@@ -326,7 +348,8 @@ function scan() {
         if (!taps.has(key)) startTap(key, want.userId, want.stream, want.track);
     }
 
-    if (!inCall) captions.clearLive();
+    if (!inCall && !testingMic) captions.clearLive();
+    if (micTestUntil && !testingMic) finishMicTest(inCall);
     // A new call starts a new transcript.
     const callId = SelectedChannelStore.getVoiceChannelId() ?? null;
     if (callId && callId !== lastCallId) {
@@ -364,6 +387,7 @@ async function drain() {
     }
     if (!connected) captionsOn = false;
     appConnected = connected;
+    setConnected(connected);
     lastAppError = lastError ?? "";
 
     for (const raw of messages as AppMessage[]) {
@@ -382,10 +406,95 @@ async function drain() {
             captions.caption(raw.userId, who(raw.userId), raw.text, !!raw.final);
         } else if (raw.type === "error") {
             logger.error("VoiceCaptions app:", raw.message);
+        } else if (raw.type === "hello" || raw.type === "app") {
+            handleAppMessage(raw as never);
         }
     }
     if (`${appConnected}${captionsOn}` !== before) notify();
 }
+
+/* Microphone test (from VoiceCaptions' settings): your mic is captioned for 15 seconds,
+   in the caption box and the panel's Live tab, in a call or not. */
+
+let micTestUntil = 0;
+let micTestStartedCaptions = false;
+
+async function testMic() {
+    if (!appConnected) {
+        showToast({ text: "Start the VoiceCaptions app first.", variant: "critical" });
+        return;
+    }
+    micTestUntil = Date.now() + 15_000;
+    micTestStartedCaptions = !captionsOn;
+    if (!captionsOn) void Native.sendControl({ type: "set-captions", on: true });
+    setPanelOpen(true, "live");
+    showToast({ text: "Say something: your microphone is captioned for 15 seconds.", variant: "default" });
+}
+
+function finishMicTest(inCall: boolean) {
+    micTestUntil = 0;
+    stopTap(SELF_KEY);
+    // Turn captions back off if the test turned them on and you're not in a call.
+    if (micTestStartedCaptions && !inCall && captionsOn) void Native.sendControl({ type: "set-captions", on: false });
+    micTestStartedCaptions = false;
+}
+
+/* Notices: app updates (once per version), and new plugin releases (checked twice a day). */
+
+const notified = new Set<string>();
+function noticeOnce(key: string, show: () => void) {
+    if (notified.has(key)) return;
+    notified.add(key);
+    show();
+}
+
+function checkAppNotices() {
+    const u = getApp().update;
+    if (!u?.info?.available) return;
+    const v = u.info.latest;
+    if (u.ready) {
+        noticeOnce(`ready-${v}`, () => showNotification({
+            title: `VoiceCaptions ${v} is ready`,
+            body: "Click to restart the app and finish updating.",
+            onClick: () => void Native.request("restart", {}),
+            noPersist: true,
+        }));
+    } else if (u.needsPlugin) {
+        noticeOnce(`needs-${v}`, () => showNotification({
+            title: `VoiceCaptions ${v} needs a newer plugin`,
+            body: `Update the Discord plugin to ${u.needsPlugin} or newer, then the app can update. Click for the download.`,
+            onClick: () => VencordNative.native.openExternal("https://github.com/PatrickL5420/vc-captions/releases"),
+            noPersist: true,
+        }));
+    } else if (!u.installing && u.canSelfUpdate) {
+        noticeOnce(`available-${v}`, () => showNotification({
+            title: `VoiceCaptions ${v} is available`,
+            body: "Click to download it. You'll be asked to restart the app when it's ready.",
+            onClick: () => void Native.request("install-update", {}),
+            noPersist: true,
+        }));
+    }
+}
+
+const newer = (a: string, b: string) => {
+    const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+    return false;
+};
+
+async function checkPluginUpdate() {
+    const latest = await Native.latestPluginRelease();
+    if (!latest || !newer(latest.version, PLUGIN_VERSION) || settings.store.lastPluginNotice === latest.version) return;
+    settings.store.lastPluginNotice = latest.version;
+    showNotification({
+        title: `VoiceCaptions plugin ${latest.version} is available`,
+        body: `You have ${PLUGIN_VERSION}. Click for the download; replace your Vencord folder with it and restart Vesktop.`,
+        onClick: () => VencordNative.native.openExternal(latest.url || "https://github.com/PatrickL5420/vc-captions/releases"),
+    });
+}
+
+let noticeTimer: ReturnType<typeof setInterval> | undefined;
+let pluginCheckTimer: ReturnType<typeof setInterval> | undefined;
 
 /* Telling you when the app isn't running, once per Discord session, while you're in a call. */
 
@@ -478,6 +587,18 @@ function TranscribeButton(props: { nameplate?: unknown; }) {
     );
 }
 
+function openSettings() {
+    openPluginModal(Vencord.Plugins.plugins.VoiceCaptions);
+}
+
+/** Always shown (unless turned off), and in a call even if it is. */
+function TitleBarButton() {
+    const { titleBarButton } = settings.use(["titleBarButton"]);
+    const inCall = useStateFromStores([SelectedChannelStore], () => !!SelectedChannelStore.getVoiceChannelId());
+    useApp();
+    return <TranscriptButton onOpenSettings={openSettings} visible={titleBarButton || inCall} />;
+}
+
 export default definePlugin({
     name: "VoiceCaptions",
     description: "Live captions for each person in a voice call, using the VoiceCaptions app (Deepgram or on-device), with a Transcribe button next to Mute. Vesktop/web only.",
@@ -537,7 +658,7 @@ export default definePlugin({
 
     TranscriptButton() {
         if (!running) return null;
-        return <TranscriptButton onOpenApp={() => void VencordNative.native.openExternal("http://127.0.0.1:7316/")} />;
+        return <TitleBarButton />;
     },
 
     start() {
@@ -568,6 +689,17 @@ export default definePlugin({
             list: () => settings.store.listCaptions,
         });
         stopTilesWatch = onTilesChanged(n => overlay?.setSuppressed(n > 0));
+        setRequester((cmd, args) => Native.request(cmd, args ?? {}));
+        actions.startApp = async () => {
+            const error = await Native.launchApp(settings.store.appPath);
+            if (error) showToast({ text: error, variant: "critical" });
+            else lastConnectAttempt = 0;
+        };
+        actions.testMic = () => void testMic();
+        actions.pluginVersion = PLUGIN_VERSION;
+        noticeTimer = setInterval(checkAppNotices, 5000);
+        setTimeout(() => void checkPluginUpdate(), 15_000);
+        pluginCheckTimer = setInterval(() => void checkPluginUpdate(), 12 * 3600_000);
         scanTimer = setInterval(scan, 1000);
         drainTimer = setInterval(() => void drain().catch(e => logger.error("drain failed", e)), 150);
     },
@@ -577,6 +709,10 @@ export default definePlugin({
         running = false;
         clearInterval(scanTimer);
         clearInterval(drainTimer);
+        clearInterval(noticeTimer);
+        clearInterval(pluginCheckTimer);
+        micTestUntil = 0;
+        setConnected(false);
         for (const key of [...taps.keys()]) stopTap(key);
         releaseSelfStream();
         void Native.disconnect();

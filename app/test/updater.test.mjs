@@ -84,7 +84,7 @@ before(async () => {
             res.end(JSON.stringify([
                 { tag_name: "plugin-v99.0.0", assets: [] },
                 { tag_name: "app-v98.0.0", prerelease: true, assets: [] },
-                { tag_name: "app-v9.1.0", html_url: "https://example.invalid/r", assets: [
+                { tag_name: "app-v9.1.0", html_url: "https://example.invalid/r", body: "Fixes things.\n\nRequires plugin 0.6.0 or newer.", assets: [
                     { name: "VoiceCaptions-Setup-9.1.0.exe", browser_download_url: `${api}/setup.exe`, size: 1 },
                     { name: "VoiceCaptions-update-v9.1.0.tar.gz", browser_download_url: `${api}/update.tar.gz`, size: readFileSync(tarball).length },
                     { name: "VoiceCaptions-update-v9.1.0.tar.gz.sha256", browser_download_url: `${api}/update.tar.gz.sha256`, size: 100 },
@@ -204,4 +204,9 @@ test("the launcher helper copies the file only after the old launcher exits", as
     assert.equal(readFileSync(target, "utf8"), "new");
     assert.equal(existsSync(`${target}.tmp`), false);
     assert.match(readFileSync(logFile, "utf8"), /waiting for the old launcher[\s\S]*updated the launcher/);
+});
+
+test("reads which plugin version a release needs from its notes", async () => {
+    const info = await updater.checkForUpdate();
+    assert.equal(info.requiresPlugin, "0.6.0");
 });

@@ -148,6 +148,9 @@ select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csv
 .dot.live { background: var(--green); }
 .divider-v { width: 1px; height: 24px; background: #3f4147; margin: 0 4px; }
 
+.moved { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; background: color-mix(in srgb, var(--blurple, #5865f2) 18%, transparent); border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.35; }
+.moved[hidden] { display: none; }
+.moved span { flex: 1; }
 .toolbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .search { position: relative; flex: 1 1 200px; min-width: 120px; max-width: 340px; }
 .search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
@@ -330,6 +333,11 @@ dialog pre { margin: 0; padding: 12px 16px; height: 55vh; overflow: auto; font: 
             <span class="pill" id="captions-pill"><i></i><span>Captions off</span></span>
             <span class="discord" id="discord" title=""><span id="discord-text">Discord not open</span><i class="dot" id="discord-dot"></i></span>
         </header>
+
+        <div class="moved" id="moved" hidden>
+            <span>Settings, history and transcripts are now in Discord: use the <b>Transcript</b> button in Discord's title bar and VoiceCaptions' plugin settings (plugin 0.6 or newer). This page goes away in VoiceCaptions 1.0.</span>
+            <button type="button" class="icon-btn" id="moved-close" aria-label="Dismiss" title="Dismiss"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M17.3 5.3a1 1 0 1 1 1.4 1.4L13.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4L12 13.42l-5.3 5.3a1 1 0 0 1-1.4-1.42L10.58 12l-5.3-5.3a1 1 0 0 1 1.42-1.4L12 10.58l5.3-5.3Z"/></svg></button>
+        </div>
 
         <div class="toolbar">
             <label class="search">
@@ -724,7 +732,7 @@ function renderUpdate() {
         b.type = "button";
         b.addEventListener("click", () => send({ cmd: "restart" }));
         box.append(b);
-    } else if (u.canSelfUpdate && u.info.asset) {
+    } else if (u.canSelfUpdate && u.info.asset && !u.needsPlugin) {
         const b = h("button", "btn primary small block", "Update");
         b.type = "button";
         b.addEventListener("click", () => send({ cmd: "install-update" }));
@@ -735,6 +743,7 @@ function renderUpdate() {
         b.addEventListener("click", () => send({ cmd: "open-releases" }));
         box.append(b);
     }
+    if (u.needsPlugin && !u.error) box.append(h("div", "foot-msg err", `Needs the Discord plugin ${u.needsPlugin} or newer. Update the plugin first.`));
     if (u.error) box.append(h("div", "foot-msg err", u.error));
 }
 $("version").addEventListener("click", () => send({ cmd: "check-update" }));
@@ -1018,6 +1027,12 @@ function resetFilters() {
     $("q").value = ""; $("from").value = ""; $("to").value = ""; $("who").value = "";
 }
 let qTimer;
+// Settings and history moved into Discord (plugin 0.6+); this page stays until 1.0.
+$("moved").hidden = localStorage.getItem("vc-moved-dismissed") === "1";
+$("moved-close").addEventListener("click", () => {
+    localStorage.setItem("vc-moved-dismissed", "1");
+    $("moved").hidden = true;
+});
 $("q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(renderMessages, 120); });
 for (const id of ["from", "to", "who"]) $(id).addEventListener("change", renderMessages);
 $("clear-filters").addEventListener("click", () => { resetFilters(); renderMessages(); scrollToEdge(); });
