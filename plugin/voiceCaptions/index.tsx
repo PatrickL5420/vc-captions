@@ -27,7 +27,7 @@ import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedC
 import { GateOptions, SpeakerTap } from "./audio";
 import { getApp, handleAppMessage, setConnected, setRequester, useApp } from "./appstate";
 import { actions, AppSettingsPanel } from "./appui";
-import { captions, Who } from "./captions";
+import { captions, Presence, Who } from "./captions";
 import { channelContextMenu, configureWatch, onMessageCreate, WatchedChannels } from "./messages";
 import { CaptionOverlay } from "./overlay";
 import { configureRead, resetRead, startReadTracking, stopReadTracking } from "./readstate";
@@ -52,6 +52,11 @@ const settings = definePluginSettings({
     showJoins: {
         type: OptionType.BOOLEAN,
         description: "Show when people join or leave the call (you too) in the Live tab",
+        default: true,
+    },
+    showVoiceChanges: {
+        type: OptionType.BOOLEAN,
+        description: "Show when people mute, deafen, stream or turn their camera on or off (you too) in the Live tab",
         default: true,
     },
     includeCallChat: {
@@ -598,10 +603,23 @@ const MERGE_MS = 10 * 60_000;
 let presenceStarted = false;
 let presenceCall: string | null = null;
 let presenceGuild: string | null = null;
-let presenceMembers = new Set<string>();
+/** What we track of each person in the call. */
+interface VoiceLook { muted: boolean; deaf: boolean; streaming: boolean; camera: boolean; }
+let presenceMembers = new Map<string, VoiceLook>();
 
-function addPresence(userId: string, presence: "joined" | "left", self: boolean) {
-    if (!settings.store.showJoins) return;
+function voiceLooks(callId: string | null) {
+    const out = new Map<string, VoiceLook>();
+    if (!callId) return out;
+    const states = (VoiceStateStore.getVoiceStatesForChannel(callId) ?? {}) as Record<string, { selfMute?: boolean; mute?: boolean; selfDeaf?: boolean; deaf?: boolean; selfStream?: boolean; selfVideo?: boolean; }>;
+    for (const [id, v] of Object.entries(states)) {
+        out.set(id, { muted: !!(v.selfMute || v.mute), deaf: !!(v.selfDeaf || v.deaf), streaming: !!v.selfStream, camera: !!v.selfVideo });
+    }
+    return out;
+}
+
+function addPresence(userId: string, presence: Presence, self: boolean) {
+    const joinOrLeave = presence === "joined" || presence === "left";
+    if (!(joinOrLeave ? settings.store.showJoins : settings.store.showVoiceChanges)) return;
     const w = who(userId, presenceGuild);
     const at = Date.now();
     captions.presence(userId, w, presence, self, at);
@@ -615,12 +633,13 @@ function presenceLeave(callId: string | null) {
     const me = UserStore.getCurrentUser()?.id;
     if (me) addPresence(me, "left", true);
     presenceCall = null;
-    presenceMembers = new Set();
+    presenceMembers = new Map();
 }
 
-/** After the app hears which call you're in: "You joined the call", then others coming and going. */
+/** After the app hears which call you're in: "You joined the call", then others coming and
+ * going, and anyone (you too) muting, deafening, streaming or turning their camera on or off. */
 function presenceUpdate(callId: string | null) {
-    const ids = new Set(callId ? Object.keys(VoiceStateStore.getVoiceStatesForChannel(callId) ?? {}) : []);
+    const ids = voiceLooks(callId);
     // When the plugin starts, whoever's there already isn't news.
     if (!presenceStarted) {
         presenceStarted = true;
@@ -638,8 +657,20 @@ function presenceUpdate(callId: string | null) {
         if (me) addPresence(me, "joined", true);
         return;
     }
-    for (const id of ids) if (id !== me && !presenceMembers.has(id)) addPresence(id, "joined", false);
-    for (const id of presenceMembers) if (id !== me && !ids.has(id)) addPresence(id, "left", false);
+    for (const [id, now] of ids) {
+        const before = presenceMembers.get(id);
+        if (!before) {
+            if (id !== me) addPresence(id, "joined", false);
+            continue;
+        }
+        const self = id === me;
+        // Deafening mutes you too: say "deafened", not also "muted".
+        if (now.deaf !== before.deaf) addPresence(id, now.deaf ? "deafened" : "undeafened", self);
+        else if (now.muted !== before.muted) addPresence(id, now.muted ? "muted" : "unmuted", self);
+        if (now.streaming !== before.streaming) addPresence(id, now.streaming ? "streaming" : "stream-ended", self);
+        if (now.camera !== before.camera) addPresence(id, now.camera ? "camera-on" : "camera-off", self);
+    }
+    for (const id of presenceMembers.keys()) if (id !== me && !ids.has(id)) addPresence(id, "left", false);
     presenceMembers = ids;
 }
 let lastAppError = "";
@@ -876,7 +907,7 @@ export default definePlugin({
         segmentOpen = false;
         presenceStarted = false;
         presenceCall = null;
-        presenceMembers = new Set();
+        presenceMembers = new Map();
         clearInterval(pluginCheckTimer);
         micTestUntil = 0;
         setConnected(false);

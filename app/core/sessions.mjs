@@ -32,6 +32,23 @@ function safeName(text, max = 60) {
     return clean.slice(0, max).trim() || "Call";
 }
 
+/** What each kind of join, leave or voice change in a call reads as, after the name. */
+export const PRESENCE_TEXT = {
+    joined: "joined the call",
+    left: "left the call",
+    muted: "muted",
+    unmuted: "unmuted",
+    deafened: "deafened",
+    undeafened: "undeafened",
+    streaming: "started streaming",
+    "stream-ended": "stopped streaming",
+    "camera-on": "turned on their camera",
+    "camera-off": "turned off their camera",
+};
+
+/** "turned on their camera", or for you "turned on your camera". */
+export const presenceText = (presence, self) => (PRESENCE_TEXT[presence] ?? presence).replace("their", self ? "your" : "their");
+
 export function describeChannel(channel) {
     if (!channel) return "Voice call";
     if (channel.guildName && channel.name) return `${channel.guildName} - ${channel.name}`;
@@ -89,7 +106,8 @@ export class SessionStore {
     /**
      * A caption, or (with message) a chat message from a watched channel:
      * message = { id, channelId, guildId, channelName, attachments: [{ name, url, image }] },
-     * or (with presence "joined" or "left") someone joining or leaving the call (self: you).
+     * or (with presence, one of PRESENCE_TEXT's keys) someone joining, leaving, muting,
+     * streaming... in the call (self: you).
      */
     addLine(session, { at, userId, name, text, avatar, message, presence, self }) {
         const { dir, meta } = session;
@@ -100,7 +118,7 @@ export class SessionStore {
             line.presence = presence;
             if (self) line.self = true;
             appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify(line) + "\n");
-            appendFileSync(join(dir, "transcript.txt"), `[${time}] ${name} ${presence === "joined" ? "joined" : "left"} the call\n`);
+            appendFileSync(join(dir, "transcript.txt"), `[${time}] ${self ? "You" : name} ${presenceText(presence, self)}\n`);
             if (avatar) (meta.avatars ??= {})[userId] = avatar;
             session.dirty = true;
             return;

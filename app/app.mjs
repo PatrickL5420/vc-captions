@@ -27,6 +27,7 @@ import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUA
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
+import { PRESENCE_TEXT } from "./core/sessions.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
 import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, installRoot, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
@@ -152,10 +153,10 @@ function notePluginVersion(v) {
 const str = (v, max) => String(v ?? "").slice(0, max);
 const snowflake = v => /^\d{1,20}$/.test(String(v ?? "")) ? String(v) : null;
 
-/** Someone joined or left the call, from the plugin, checked before it's written to disk. */
+/** Someone joined, left, muted, started streaming... in the call, from the plugin, checked before it's written to disk. */
 function presenceLine(m) {
     const userId = snowflake(m.userId);
-    if (!userId || (m.presence !== "joined" && m.presence !== "left")) throw new Error("Bad join or leave");
+    if (!userId || !Object.hasOwn(PRESENCE_TEXT, m.presence)) throw new Error("Bad join or leave");
     return {
         at: Number.isFinite(m.at) ? m.at : Date.now(),
         userId,

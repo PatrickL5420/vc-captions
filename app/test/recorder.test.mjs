@@ -166,3 +166,21 @@ test("joins and leaves are saved with the call, yours from before captions start
     assert.equal(s.sessions.length, 1);
     s.rec.close();
 });
+
+test("mutes, deafens, streams and cameras are saved like joins", async () => {
+    const s = setup();
+    const p = (userId, name, presence, self = false) => s.rec.addPresence({ at: s.at(), userId, name, avatar: null, presence, self });
+    s.call("100");
+    s.captions(true);
+    s.say("hello");
+    for (const kind of ["muted", "unmuted", "deafened", "undeafened", "streaming", "stream-ended", "camera-on"]) p("2", "Jo Park", kind);
+    p("9", "Me", "camera-off", true);
+    s.call(null);
+    const id = s.sessions[0];
+    assert.deepEqual(s.lines(id).filter(l => l.presence).map(l => l.presence), ["muted", "unmuted", "deafened", "undeafened", "streaming", "stream-ended", "camera-on", "camera-off"]);
+    const txt = readFileSync(join(s.root, ...id.split("/"), "transcript.txt"), "utf8");
+    assert.match(txt, /Jo Park started streaming/);
+    assert.match(txt, /Jo Park turned on their camera/);
+    assert.match(txt, /You turned off your camera/);
+    s.rec.close();
+});

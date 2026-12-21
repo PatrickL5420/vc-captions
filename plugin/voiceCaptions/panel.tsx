@@ -16,7 +16,7 @@ import type { ReactNode } from "react";
 
 import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
-import { ChatMessage, useCaptions } from "./captions";
+import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
 
 // The same title bar button Vencord's own toolbox uses.
@@ -167,7 +167,7 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
 
-interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; presence?: "joined" | "left"; self?: boolean; }
+interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; presence?: Presence; self?: boolean; }
 
 /** Discord's red "NEW" divider, with its notched pill. */
 function NewDivider() {
@@ -194,22 +194,52 @@ function WavyDivider({ event, t }: { event: "started" | "stopped"; t: number; })
     );
 }
 
-/** "Mira joined the call", like Discord's system messages: an arrow in the gutter. */
+/* Gutter icons for joins, leaves and voice changes, and whether each is a "turned on" (green),
+   "turned off" (red) or neutral change. */
+const ARROW_IN = "M13.3 4.3a1 1 0 0 1 1.4 0l7 7a1 1 0 0 1 0 1.4l-7 7a1 1 0 0 1-1.4-1.4L18.6 13H3a1 1 0 1 1 0-2h15.6l-5.3-5.3a1 1 0 0 1 0-1.4Z";
+const ARROW_OUT = "M10.7 4.3a1 1 0 0 1 0 1.4L5.4 11H21a1 1 0 1 1 0 2H5.4l5.3 5.3a1 1 0 0 1-1.4 1.4l-7-7a1 1 0 0 1 0-1.4l7-7a1 1 0 0 1 1.4 0Z";
+const MIC = "M12 2a4 4 0 0 0-4 4v5a4 4 0 0 0 8 0V6a4 4 0 0 0-4-4ZM6 11a1 1 0 1 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-2.1a8 8 0 0 0 7-7.9 1 1 0 1 0-2 0 6 6 0 0 1-12 0Z";
+const HEADPHONES = "M12 3a9 9 0 0 0-9 9v5a3 3 0 0 0 3 3h1a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5a7 7 0 0 1 14 0h-2a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1a3 3 0 0 0 3-3v-5a9 9 0 0 0-9-9Z";
+const SCREEN = "M4 3a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h7v2H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-2h7a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3H4Z";
+const CAMERA = "M4 5a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1.4l4.4 2.9A1 1 0 0 0 23 16.6V7.4a1 1 0 0 0-1.6-.9L17 9.4V8a3 3 0 0 0-3-3H4Z";
+const PRESENCE_LOOK: Record<Presence, { icon: string; tone: "on" | "off"; slash?: boolean; }> = {
+    joined: { icon: ARROW_IN, tone: "on" },
+    left: { icon: ARROW_OUT, tone: "off" },
+    muted: { icon: MIC, tone: "off", slash: true },
+    unmuted: { icon: MIC, tone: "on" },
+    deafened: { icon: HEADPHONES, tone: "off", slash: true },
+    undeafened: { icon: HEADPHONES, tone: "on" },
+    streaming: { icon: SCREEN, tone: "on" },
+    "stream-ended": { icon: SCREEN, tone: "off", slash: true },
+    "camera-on": { icon: CAMERA, tone: "on" },
+    "camera-off": { icon: CAMERA, tone: "off", slash: true },
+};
+
+/** "Mira joined the call", "Jo muted"..., like Discord's system messages: an icon in the gutter. */
 function PresenceLine({ l, mark, focused }: { l: Line; mark: string; focused: boolean; }) {
-    const joined = l.presence === "joined";
+    const kind = l.presence!;
+    const look = PRESENCE_LOOK[kind] ?? PRESENCE_LOOK.joined;
     return (
-        <div className={`vc-captions-msg vc-captions-presence vc-captions-presence-${l.presence}${focused ? " vc-captions-msg-focus" : ""}`}>
+        <div className={`vc-captions-msg vc-captions-presence vc-captions-presence-${look.tone}${focused ? " vc-captions-msg-focus" : ""}`}>
             <span className="vc-captions-msg-gutter vc-captions-presence-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d={joined
-                    ? "M13.3 4.3a1 1 0 0 1 1.4 0l7 7a1 1 0 0 1 0 1.4l-7 7a1 1 0 0 1-1.4-1.4L18.6 13H3a1 1 0 1 1 0-2h15.6l-5.3-5.3a1 1 0 0 1 0-1.4Z"
-                    : "M10.7 4.3a1 1 0 0 1 0 1.4L5.4 11H21a1 1 0 1 1 0 2H5.4l5.3 5.3a1 1 0 0 1-1.4 1.4l-7-7a1 1 0 0 1 0-1.4l7-7a1 1 0 0 1 1.4 0Z"} /></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24">
+                    {look.slash && (
+                        // A gap around the slash, like Discord's own muted icons.
+                        <mask id="vc-captions-slash-gap">
+                            <rect width="24" height="24" fill="white" />
+                            <path d="M3 3 21 21" stroke="black" strokeWidth="6" strokeLinecap="round" />
+                        </mask>
+                    )}
+                    <path fill="currentColor" d={look.icon} mask={look.slash ? "url(#vc-captions-slash-gap)" : undefined} />
+                    {look.slash && <path d="M3 3 21 21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />}
+                </svg>
             </span>
             <div className="vc-captions-msg-body">
                 <span className="vc-captions-presence-text">
                     {l.self
                         ? <b>You</b>
                         : <b style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</b>}
-                    {joined ? " joined the call" : " left the call"}
+                    {" "}{presenceText(kind, l.self)}
                 </span>
                 <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
             </div>
@@ -342,7 +372,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
 }
 
 function asText(lines: Line[]) {
-    return lines.map(l => l.presence ? `[${timeFmt.format(l.t)}] ${l.self ? "You" : l.name} ${l.presence} the call` : `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.text}${l.message?.attachments.length ? ` [${l.message.attachments.map(a => a.name).join(", ")}]` : ""}`).join("\n");
+    return lines.map(l => l.presence ? `[${timeFmt.format(l.t)}] ${l.self ? "You" : l.name} ${presenceText(l.presence, l.self)}` : `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.text}${l.message?.attachments.length ? ` [${l.message.attachments.map(a => a.name).join(", ")}]` : ""}`).join("\n");
 }
 
 function copy(lines: Line[]) {

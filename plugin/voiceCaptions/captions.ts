@@ -35,6 +35,25 @@ export interface ChatMessage {
     attachments: { name: string; url: string; image: boolean; }[];
 }
 
+/** Joins, leaves and voice changes in the call, and how each reads after the name. */
+export const PRESENCE_TEXT = {
+    joined: "joined the call",
+    left: "left the call",
+    muted: "muted",
+    unmuted: "unmuted",
+    deafened: "deafened",
+    undeafened: "undeafened",
+    streaming: "started streaming",
+    "stream-ended": "stopped streaming",
+    "camera-on": "turned on their camera",
+    "camera-off": "turned off their camera",
+} as const;
+export type Presence = keyof typeof PRESENCE_TEXT;
+
+/** "turned on their camera", or for you "turned on your camera". */
+export const presenceText = (presence: Presence, self = false) =>
+    (PRESENCE_TEXT[presence] ?? presence).replace("their", self ? "your" : "their");
+
 export interface TranscriptLine {
     /** Unique within this Discord session. */
     id: number;
@@ -42,8 +61,8 @@ export interface TranscriptLine {
     message?: ChatMessage;
     /** Set for a "captions started/stopped" divider (then there's no speaker). */
     event?: "started" | "stopped";
-    /** Set when the person joined or left the call; self: you did. */
-    presence?: "joined" | "left";
+    /** Set when the person joined, left, muted, started streaming...; self: you did. */
+    presence?: Presence;
     self?: boolean;
     t: number;
     userId: string;
@@ -133,9 +152,9 @@ class CaptionStore {
         this.changed();
     }
 
-    /** Someone joined or left the call (self: you did). */
-    presence(userId: string, who: Who, presence: "joined" | "left", self: boolean, at = Date.now()) {
-        this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: `${presence} the call`, presence, self });
+    /** Someone joined, left, muted, started streaming... (self: you did). */
+    presence(userId: string, who: Who, presence: Presence, self: boolean, at = Date.now()) {
+        this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: presenceText(presence, self), presence, self });
         if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
         this.changed();
     }

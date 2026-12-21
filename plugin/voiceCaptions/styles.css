@@ -1072,10 +1072,10 @@ html:not(.vc-captions-docked) .vc-captions-panel {
     opacity: 1;
 }
 
-.vc-captions-presence-joined .vc-captions-presence-icon {
+.vc-captions-presence-on .vc-captions-presence-icon {
     color: var(--status-positive, #23a55a);
 }
 
-.vc-captions-presence-left .vc-captions-presence-icon {
+.vc-captions-presence-off .vc-captions-presence-icon {
     color: var(--status-danger, #f23f43);
 }

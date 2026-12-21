@@ -71,8 +71,8 @@ export interface SessionLine {
     message?: { id: string; channelId: string; guildId: string | null; channelName: string; attachments: { name: string; url: string; image: boolean; }[]; };
     /** A "captions started/stopped" marker. */
     event?: "started" | "stopped";
-    /** Someone joined or left the call; self: you did. */
-    presence?: "joined" | "left";
+    /** Someone joined, left, muted, started streaming...; self: you did. */
+    presence?: import("./captions").Presence;
     self?: boolean;
 }
 export interface SearchHit extends SessionLine { session: string; title: string; start: number; }
