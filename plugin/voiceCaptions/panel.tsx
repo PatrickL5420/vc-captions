@@ -11,7 +11,7 @@
 import ErrorBoundary from "@components/ErrorBoundary";
 import { copyToClipboard } from "@utils/clipboard";
 import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { ChannelSectionStore, FluxDispatcher, NavigationRouter, Parser, ReactDOM, SelectedChannelStore, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
+import { ChannelSectionStore, FluxDispatcher, NavigationRouter, openMediaModal, Parser, ReactDOM, SelectedChannelStore, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
 import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
@@ -280,6 +280,22 @@ function jumpTo(m: ChatMessage) {
 function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
     const images = m.attachments.filter(a => a.image && a.url);
     const files = m.attachments.filter(a => !(a.image && a.url));
+    // An image opens full screen in Discord's own viewer (not the message), at the one clicked.
+    const openImages = (e: { stopPropagation(): void; currentTarget: HTMLImageElement; }, start: number) => {
+        e.stopPropagation();
+        const shown = [...(e.currentTarget.parentElement?.querySelectorAll("img") ?? [])];
+        openMediaModal({
+            items: images.slice(0, 4).map((a, i) => ({
+                type: "IMAGE" as const,
+                url: a.url,
+                original: a.url,
+                alt: a.name,
+                width: shown[i]?.naturalWidth || undefined,
+                height: shown[i]?.naturalHeight || undefined,
+            })),
+            startingIndex: start,
+        });
+    };
     const body = query
         ? highlight(m.content, query)
         : Parser.parse(m.content, true, { channelId: m.channelId, messageId: m.id, allowLinks: true, allowEmojiLinks: true, viewingChannelId: SelectedChannelStore.getChannelId() });
@@ -301,7 +317,7 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
             {images.length > 0 && (
                 // Like Discord: one image at its own shape (up to 350 px tall), several in a grid.
                 <div className={`vc-captions-quote-images${images.length > 1 ? " vc-captions-quote-grid" : ""}`}>
-                    {images.slice(0, 4).map((a, i) => <img key={i} src={a.url} alt={a.name} loading="lazy" />)}
+                    {images.slice(0, 4).map((a, i) => <img key={i} src={a.url} alt={a.name} loading="lazy" onClick={e => openImages(e, i)} />)}
                 </div>
             )}
             {(files.length > 0 || images.length > 4) && (

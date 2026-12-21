@@ -921,6 +921,7 @@ html:not(.vc-captions-docked) .vc-captions-panel {
 
 .vc-captions-quote-images img {
     display: block;
+    cursor: zoom-in;
     width: auto;
     height: auto;
     max-width: 100%;
