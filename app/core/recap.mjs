@@ -18,7 +18,13 @@ export const PROVIDERS = {
         url: "https://api.groq.com/openai/v1/chat/completions",
         models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
         extra: () => ({ reasoning_effort: "low" }),
-        maxChars: 18_000,
+        // JSON mode alone "may not match your schema" (Groq's docs), which showed up as empty
+        // recaps: strict mode makes these models' answers match it exactly.
+        format: "strict",
+        // Input (about 3,500 tokens) plus room for the answer and its thinking stays under the
+        // free plan's 8,000 tokens a minute.
+        maxChars: 14_000,
+        maxTokens: 3000,
     },
     // Free plan (checked December 2026): what you send may be used to improve Google's
     // products. Gemini 3 and 4 models always think a little: "minimal" is the least
@@ -36,27 +42,33 @@ export const PROVIDERS = {
     },
 };
 
-/** The answer's shape, for services that take a JSON schema. */
-const RECAP_SCHEMA = {
-    type: "json_schema",
-    json_schema: {
-        name: "recap",
-        schema: {
-            type: "object",
-            properties: {
-                bullets: {
-                    type: "array",
-                    items: {
-                        type: "object",
-                        properties: { text: { type: "string" }, lines: { type: "array", items: { type: "integer" } } },
-                        required: ["text", "lines"],
+/** The answer's shape as a JSON schema; strict (Groq) also closes every object, as it requires. */
+function recapSchema(strict) {
+    const closed = strict ? { additionalProperties: false } : {};
+    return {
+        type: "json_schema",
+        json_schema: {
+            name: "recap",
+            ...(strict ? { strict: true } : {}),
+            schema: {
+                type: "object",
+                properties: {
+                    bullets: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            properties: { text: { type: "string" }, lines: { type: "array", items: { type: "integer" } } },
+                            required: ["text", "lines"],
+                            ...closed,
+                        },
                     },
                 },
+                required: ["bullets"],
+                ...closed,
             },
-            required: ["bullets"],
         },
-    },
-};
+    };
+}
 
 /** Where requests go: the service, or a test server (VC_RECAP_URL). */
 const urlFor = provider => process.env.VC_RECAP_URL ?? provider.url;
@@ -91,10 +103,16 @@ export function formatLines(lines, maxChars = PROVIDERS.groq.maxChars) {
 /** Checks the model's answer: bullets with text, and line numbers that exist (as 0-based indexes). */
 export function parseRecap(content, count) {
     let data;
-    try { data = JSON.parse(content); } catch { throw new Error("The recap came back garbled. Try again."); }
-    const bullets = (Array.isArray(data?.bullets) ? data.bullets : [])
+    // Some models wrap JSON in a code fence.
+    const json = String(content ?? "").trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+    try { data = JSON.parse(json); } catch { throw new RecapAnswerError("The recap came back garbled. Try again."); }
+    // Read past small differences in shape: points as plain strings, or under another name.
+    const list = Array.isArray(data) ? data
+        : [data?.bullets, data?.points, data?.recap, data?.summary, data?.items].find(Array.isArray);
+    if (!list) throw new RecapAnswerError("The recap came back empty. Try again.");
+    return list
         .map(b => ({
-            text: String(b?.text ?? "").replace(/^[-•*\s]+/, "").trim().slice(0, 300),
+            text: String(typeof b === "string" ? b : b?.text ?? b?.point ?? b?.summary ?? b?.content ?? "").replace(/^[-•*\s]+/, "").trim().slice(0, 300),
             lines: (Array.isArray(b?.lines) ? b.lines : [])
                 .map(Number)
                 .filter(n => Number.isInteger(n) && n >= 1 && n <= count)
@@ -102,9 +120,10 @@ export function parseRecap(content, count) {
         }))
         .filter(b => b.text)
         .slice(0, 6);
-    if (!bullets.length) throw new Error("The recap came back empty. Try again.");
-    return bullets;
 }
+
+/** An answer that came back but couldn't be used: worth trying the next model. */
+export class RecapAnswerError extends Error { }
 
 /** The key was refused (Gemini says so with a 400). */
 function badKey(status, body) {
@@ -130,7 +149,7 @@ function failure(name, status, body, headers) {
  * "gemini") and its key. A long stretch is recapped from its start: count says how many
  * lines this covers. Returns { bullets: [{ text, lines: [indexes into lines] }], model, count }.
  */
-export async function recap(lines, { provider: id = "groq", key, signal, fetchImpl = fetch } = {}) {
+export async function recap(lines, { provider: id = "groq", key, signal, fetchImpl = fetch, onNote } = {}) {
     const provider = PROVIDERS[id] ?? PROVIDERS.groq;
     const { name } = provider;
     if (!key) throw new Error(`Add a free ${name} API key in VoiceCaptions' settings to use Recap.`);
@@ -148,8 +167,8 @@ export async function recap(lines, { provider: id = "groq", key, signal, fetchIm
                     temperature: 0.2,
                     ...provider.extra(model),
                     // Includes a reasoning model's (short) reasoning, which comes back separately.
-                    max_tokens: 2000,
-                    response_format: provider.format === "schema" ? RECAP_SCHEMA : { type: "json_object" },
+                    max_tokens: provider.maxTokens ?? 4000,
+                    response_format: provider.format ? recapSchema(provider.format === "strict") : { type: "json_object" },
                     messages: [{ role: "system", content: INSTRUCTIONS }, { role: "user", content: text }],
                 }),
                 signal: signal ?? AbortSignal.timeout(30_000),
@@ -160,8 +179,17 @@ export async function recap(lines, { provider: id = "groq", key, signal, fetchIm
         }
         const body = await res.json().catch(() => null);
         if (res.ok) {
-            const content = body?.choices?.[0]?.message?.content ?? "";
-            return { bullets: parseRecap(content, count), model, count };
+            const choice = body?.choices?.[0];
+            try {
+                return { bullets: parseRecap(choice?.message?.content, count), model, count };
+            } catch (e) {
+                if (!(e instanceof RecapAnswerError)) throw e;
+                // Empty or garbled (often the model ran out of room while thinking): say why in
+                // the log, and try the next model.
+                onNote?.(`${name} ${model}: unusable answer (finish: ${choice?.finish_reason ?? "?"}, ${String(choice?.message?.content ?? "").length} characters)`);
+                last = e.message;
+                continue;
+            }
         }
         last = failure(name, res.status, body, res.headers);
         // A bad key won't work with another model; busy, over the limit or retired might.

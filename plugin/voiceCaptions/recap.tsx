@@ -144,6 +144,7 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onOpenSetti
             {state.parts.map((p, n) => (
                 <div key={n} className="vc-captions-recap-part">
                     {state.parts.length > 1 && <div className="vc-captions-recap-from">{timeFmt.format(p.from)} – {timeFmt.format(p.to)}</div>}
+                    {!p.bullets.length && <div className="vc-captions-recap-none">Nothing much worth recapping here.</div>}
                     <ul className="vc-captions-recap-list">
                         {p.bullets.map((b, i) => (
                             <li key={i}>

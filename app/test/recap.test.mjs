@@ -42,7 +42,12 @@ test("sends numbered lines and returns bullets pointing at them", async () => {
     const out = await recap(lines, { key: "gsk_test" });
     assert.equal(seen[0].auth, "Bearer gsk_test");
     assert.equal(seen[0].body.model, RECAP_MODELS[0]);
-    assert.deepEqual(seen[0].body.response_format, { type: "json_object" });
+    // Strict schema: Groq makes the answer match it exactly (JSON mode alone may not).
+    const format = seen[0].body.response_format;
+    assert.equal(format.type, "json_schema");
+    assert.equal(format.json_schema.strict, true);
+    assert.equal(format.json_schema.schema.additionalProperties, false);
+    assert.equal(format.json_schema.schema.properties.bullets.items.additionalProperties, false);
     assert.equal(seen[0].body.reasoning_effort, "low");
     const sent = seen[0].body.messages[1].content;
     assert.match(sent, /^\[1\] .* Mira: okay so we push the batch tonight$/m);
@@ -79,9 +84,28 @@ test("no key or nothing to recap: clear messages, nothing sent", async () => {
     assert.equal(seen.length, 0);
 });
 
-test("garbled or empty answers are refused", () => {
+test("answers in a slightly different shape are still read; an empty list is no error", () => {
     assert.throws(() => parseRecap("not json", 3), /garbled/);
-    assert.throws(() => parseRecap(JSON.stringify({ bullets: [{ text: "  " }] }), 3), /empty/);
+    assert.throws(() => parseRecap("", 3), /garbled/);
+    assert.throws(() => parseRecap(JSON.stringify({ something: "else" }), 3), /empty/);
+    assert.deepEqual(parseRecap(JSON.stringify({ bullets: ["- Plain string point"] }), 3), [{ text: "Plain string point", lines: [] }]);
+    assert.deepEqual(parseRecap(JSON.stringify({ points: [{ point: "Other names", lines: [2] }] }), 3), [{ text: "Other names", lines: [1] }]);
+    assert.deepEqual(parseRecap("```json\n" + JSON.stringify({ bullets: [{ text: "Fenced", lines: [] }] }) + "\n```", 3), [{ text: "Fenced", lines: [] }]);
+    assert.deepEqual(parseRecap(JSON.stringify({ bullets: [] }), 3), []);
+});
+
+test("an unusable answer (empty, cut off while thinking) tries the next model and is logged", async () => {
+    seen.length = 0;
+    const notes = [];
+    handler = body => body.model === RECAP_MODELS[0]
+        ? { status: 200, body: { choices: [{ finish_reason: "length", message: { content: "" } }] } }
+        : answer([{ text: "From the second model", lines: [1] }]);
+    const out = await recap(lines, { key: "k", onNote: n => notes.push(n) });
+    assert.equal(out.model, RECAP_MODELS[1]);
+    assert.equal(out.bullets[0].text, "From the second model");
+    assert.match(notes[0], /unusable answer \(finish: length, 0 characters\)/);
+    handler = () => ({ status: 200, body: { choices: [{ message: { content: "{}" } }] } });
+    await assert.rejects(recap(lines, { key: "k" }), /came back empty/);
 });
 
 test("a long stretch is recapped from the start, and says how far it got", async () => {
