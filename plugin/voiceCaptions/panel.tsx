@@ -37,7 +37,14 @@ function cls<T extends object>(css: T, key: keyof T) {
 // sidebars), and shown again when it closes. Uses Discord's own toggle, so Discord's
 // member list button stays right. The "we hid it" flag is saved, so a quit or crash while
 // the panel is open doesn't leave the member list hidden for good.
-let panelConfig: { hidMembers(): boolean; setHidMembers(v: boolean): void; } | null = null;
+let panelConfig: {
+    hidMembers(): boolean;
+    setHidMembers(v: boolean): void;
+    /** The name to show for someone in a saved call (see savedName in index.tsx). */
+    nameFor?(userId: string, saved: string, channel: SessionMeta["channel"]): string;
+} | null = null;
+const nameIn = (userId: string | undefined, saved: string, channel: SessionMeta["channel"]) =>
+    userId && panelConfig?.nameFor ? panelConfig.nameFor(userId, saved, channel) : saved;
 export function configurePanel(c: NonNullable<typeof panelConfig>) { panelConfig = c; }
 
 function membersOpen() {
@@ -547,7 +554,8 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                 const out: Line[] = r.lines.map((l, i) => ({
                     ...l,
                     key: i,
-                    name: l.name ?? "",
+                    // Chat messages keep their author's name from where they were sent.
+                    name: l.message ? l.name ?? "" : nameIn(l.userId, l.name ?? "", r.meta.channel),
                     text: l.text ?? "",
                     userId: l.userId ?? "",
                     avatar: l.userId ? avatars[l.userId] ?? null : null,
@@ -645,7 +653,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
                                 setOpened({ meta, focus: h.t, query: q });
                             }}>
                                 <small>{h.title} · {dayLabel(h.t)}, {timeFmt.format(h.t)}</small>
-                                <span><b>{highlight(h.name ?? "", q)}</b> {highlight(h.text ?? "", q)}</span>
+                                <span><b>{highlight(h.message ? h.name ?? "" : nameIn(h.userId, h.name ?? "", byId.get(h.session)?.channel), q)}</b> {highlight(h.text ?? "", q)}</span>
                             </button>
                         ))}
                     </>
@@ -661,7 +669,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
                             lastDay = day;
                             const live = app.session?.id === s.id && app.session.recording === true;
                             const end = s.end ?? (s as { lastLine?: number; }).lastLine ?? s.start;
-                            const names = Object.values(s.participants ?? {});
+                            const names = Object.entries(s.participants ?? {}).map(([id, n]) => nameIn(id, n, s.channel));
                             return (
                                 <div key={s.id}>
                                     {showDay && <div className="vc-captions-history-day">{day}</div>}

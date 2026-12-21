@@ -189,7 +189,9 @@ const notify = () => listeners.forEach(l => l());
 let selfStream: MediaStream | null = null;
 let selfStreamPending = false;
 const taps = new Map<string, { tap: SpeakerTap; userId: string; }>();
-const namesSent = new Set<string>();
+/** The name and avatar last sent to the app for each person, so a change (another server's
+ * call, a new nickname) is sent again; the app saves sessions with what it was sent. */
+const namesSent = new Map<string, string>();
 
 const gateOptions = (): GateOptions => ({
     thresholdDb: settings.store.thresholdDb,
@@ -214,6 +216,19 @@ function displayName(userId: string, guildId = callGuildId()) {
     const user = UserStore.getUser(userId);
     const nick = guildId ? GuildMemberStore.getNick(guildId, userId) : null;
     return nick || user?.globalName || user?.username || userId;
+}
+
+/**
+ * The name to show for someone in a saved call: as in that call's server now. Before 2.7.0 a
+ * session could be saved with someone's nickname from another server, so this corrects it when
+ * Discord has them loaded for that server; otherwise it keeps the saved name.
+ */
+function savedName(userId: string, saved: string, channel: { guildId?: string | null; } | null | undefined) {
+    if (!userId || !channel) return saved;
+    const user = UserStore.getUser(userId);
+    if (!channel.guildId) return user?.globalName || user?.username || saved; // a DM or group call
+    if (!GuildMemberStore.getMember(channel.guildId, userId)) return saved;
+    return GuildMemberStore.getNick(channel.guildId, userId) || user?.globalName || user?.username || saved;
 }
 
 /** Role colour in the server, like names in chat. */
@@ -281,10 +296,12 @@ function startTap(key: string, userId: string, stream: MediaStream, track: Media
     const tap = new SpeakerTap(ctx, stream, track, gateOptions, {
         onAudio: pcm => {
             if (!appConnected) return;
-            captions.speaking(userId, who(userId));
-            if (!namesSent.has(userId)) {
-                namesSent.add(userId);
-                void Native.sendControl({ type: "name", userId, name: displayName(userId), avatar: avatarUrl(userId) });
+            const w = who(userId);
+            captions.speaking(userId, w);
+            const sent = `${w.name}\n${w.avatar ?? ""}`;
+            if (namesSent.get(userId) !== sent) {
+                namesSent.set(userId, sent);
+                void Native.sendControl({ type: "name", userId, name: w.name, avatar: w.avatar });
             }
             void Native.sendAudio(userId, new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
         },
@@ -879,6 +896,7 @@ export default definePlugin({
         configurePanel({
             hidMembers: () => settings.store.hidMembers,
             setHidMembers: v => { settings.store.hidMembers = v; },
+            nameFor: savedName,
         });
         // The panel was open when Discord last closed: show the member list again.
         restoreMembers();

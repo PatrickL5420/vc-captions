@@ -56,6 +56,8 @@ export interface UpdateState {
 }
 
 export interface SessionMeta {
+    /** The call: its channel and server (guildId null for a DM or group call); null if unknown. */
+    channel?: { id?: string; name?: string; guildId?: string | null; guildName?: string | null; } | null;
     id: string;
     title: string;
     start: number;
