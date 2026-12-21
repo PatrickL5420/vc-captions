@@ -139,7 +139,7 @@ jobs:
           root="$(cygpath -u "$LOCALAPPDATA")/Programs/VoiceCaptions"
           ls "$root" "$root/versions"
           [ "$(cat "$root/current.txt")" = "$VERSION" ] || { echo "current.txt doesn't name $VERSION"; exit 1; }
-          vesktop="$(cygpath -u "$APPDATA")/vesktop"
+          vesktop="$APPDATA\\vesktop"
           setuplog="$(cygpath -u "$APPDATA")/VoiceCaptions/logs/voicecaptions.log"
           grep "setup:" "$setuplog"
           if grep -q "Couldn't install Vesktop" "$setuplog"; then echo "Vesktop wasn't installed"; exit 1; fi
@@ -152,7 +152,7 @@ jobs:
             if (String(s.vencordDir).toLowerCase() !== dir.toLowerCase()) throw new Error(`vencordDir is ${s.vencordDir}, not ${dir}`);
             if (v.plugins?.VoiceCaptions?.enabled !== true) throw new Error("the plugin is not switched on");
             console.log("Vesktop loads", s.vencordDir, "with VoiceCaptions on");
-          ' "$vesktop/state.json" "$vesktop/settings/settings.json" "$(cygpath -w "$root")\vencord"
+          ' "$vesktop\\state.json" "$vesktop\\settings\\settings.json" "$(cygpath -w "$root")\vencord"
 
           health() { # waits for the app on port 7398 and checks it runs version $1
             local h=""
@@ -225,7 +225,7 @@ jobs:
           for _ in $(seq 1 60); do [ -d "$root/versions" ] || break; sleep 1; done
           [ ! -d "$root/versions" ] || { echo "uninstall left files behind"; ls -R "$root" | head -50; exit 1; }
           [ ! -d "$root/vencord" ] || { echo "uninstall left the plugin build behind"; exit 1; }
-          node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if ("vencordDir" in s) throw new Error("Vesktop still points at " + s.vencordDir); console.log("Vesktop uses its own Vencord again")' "$vesktop/state.json"
+          node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if ("vencordDir" in s) throw new Error("Vesktop still points at " + s.vencordDir); console.log("Vesktop uses its own Vencord again")' "$vesktop\\state.json"
           echo "installed, started and uninstalled"
 
       - name: Upload Windows app
