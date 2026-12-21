@@ -155,7 +155,7 @@ test("with the app's token, the plugin reads and changes settings", async () => 
     assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).groqKey, "gsk_plugin-5432");
     // Each service keeps its own key; switching services keeps them all.
     const both = await p.ask("save", { settings: { recapProvider: "gemini", geminiKey: "AIza-gem-1111" } });
-    assert.deepEqual(both.result.recapKeys, { groq: "5432", cerebras: "", gemini: "1111" });
+    assert.deepEqual(both.result.recapKeys, { groq: "5432", gemini: "1111" });
     assert.equal(both.result.recapKeyHint, "1111");
     assert.equal(JSON.stringify(p.messages).includes("AIza-gem"), false);
     await p.ask("save", { clearRecapKey: "gemini", settings: { recapProvider: "groq" } });

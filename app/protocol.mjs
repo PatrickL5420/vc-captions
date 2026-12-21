@@ -19,9 +19,9 @@
 //           saved with the session while captions record), "add-presence" ({ at, userId,
 //           name, avatar, presence: "joined"|"left", self }: someone joined or left the
 //           call, saved with its session), "recap" ({ lines: [{ t, name, text, channel? }] }:
-//           a few bullet points by a model on Groq, Cerebras or Gemini (settings.recapProvider),
-//           answered with { bullets: [{ text,
-//           lines: [indexes] }], model, skipped }), "mark-read" ({ t }: read up to)
+//           a few bullet points by a model on Groq or Gemini (settings.recapProvider), from
+//           the first line, answered with { bullets: [{ text, lines: [indexes] }], model,
+//           next: index to carry on from, or null when it covered every line }), "mark-read" ({ t }: read up to)
 //
 // App -> plugin, newline-delimited JSON:
 //   { type: "caption", userId, text, final }

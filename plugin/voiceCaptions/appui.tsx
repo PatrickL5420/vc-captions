@@ -183,13 +183,12 @@ function DeepgramKey() {
 /* Recap's services: where to get a free key, and what to know about each. */
 const RECAP_SERVICES = {
     groq: { name: "Groq", site: "console.groq.com", note: "Fast. Doesn't keep what you send by default. Free: about 100 recaps a day." },
-    cerebras: { name: "Cerebras", site: "cloud.cerebras.ai", note: "Very fast, but not free for long: $5 of trial credit that needs a card and lasts 30 days, then pay as you go." },
     gemini: { name: "Gemini", site: "aistudio.google.com", note: "Free, and Google's newest small model writes good recaps, but on the free plan Google may use what you send to improve its products." },
 } as const;
 
 function RecapService() {
     const s = useApp().settings!;
-    const id = s.recapProvider ?? "groq";
+    const id = s.recapProvider && s.recapProvider in RECAP_SERVICES ? s.recapProvider : "groq";
     const service = RECAP_SERVICES[id];
     const hint = s.recapKeys?.[id] ?? (id === "groq" ? s.recapKeyHint ?? "" : "");
     return (

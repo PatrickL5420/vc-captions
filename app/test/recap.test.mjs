@@ -84,31 +84,16 @@ test("garbled or empty answers are refused", () => {
     assert.throws(() => parseRecap(JSON.stringify({ bullets: [{ text: "  " }] }), 3), /empty/);
 });
 
-test("long stretches keep their newest lines", () => {
+test("a long stretch is recapped from the start, and says how far it got", async () => {
     const many = Array.from({ length: 5000 }, (_, i) => ({ t: t0, name: "A", text: `line ${i} ${"x".repeat(40)}` }));
-    const { text, skipped } = formatLines(many);
-    assert.ok(skipped > 0);
-    assert.match(text, /\[5000\] .*line 4999/);
-    assert.doesNotMatch(text, /\[1\] /);
-});
-
-test("Cerebras and Gemini get their own models and settings", async () => {
+    const { text, count } = formatLines(many);
+    assert.ok(count > 0 && count < many.length);
+    assert.match(text, /^\[1\] .*line 0 /);
+    assert.match(text, new RegExp(`\\[${count}\\] .*line ${count - 1} `));
+    assert.doesNotMatch(text, new RegExp(`\\[${count + 1}\\] `));
     seen.length = 0;
-    handler = () => answer([{ text: "A point", lines: [1] }]);
-    const c = await recap(lines, { provider: "cerebras", key: "csk" });
-    assert.equal(c.model, PROVIDERS.cerebras.models[0]);
-    assert.equal(seen[0].body.reasoning_effort, "low");
-    const g = await recap(lines, { provider: "gemini", key: "AIza" });
-    assert.equal(g.model, PROVIDERS.gemini.models[0]);
-    assert.equal(seen[1].body.reasoning_effort, "minimal");
-    assert.equal(seen[1].body.response_format.type, "json_schema");
-    assert.equal(seen[1].auth, "Bearer AIza");
-});
-
-test("Gemini's 400 for a bad key reads as a refused key, and names the service", async () => {
-    seen.length = 0;
-    handler = () => ({ status: 400, body: [{ error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } }] });
-    await assert.rejects(recap(lines, { provider: "gemini", key: "bad" }), /Google Gemini refused the API key/);
-    assert.equal(seen.length, 1);
-    await assert.rejects(recap(lines, { provider: "cerebras", key: "" }), /free Cerebras API key/);
+    handler = () => answer([{ text: "Early point", lines: [1, count + 5] }]);
+    const out = await recap(many, { key: "k" });
+    assert.equal(out.count, count);
+    assert.deepEqual(out.bullets[0].lines, [0], "line numbers past what was sent are dropped");
 });

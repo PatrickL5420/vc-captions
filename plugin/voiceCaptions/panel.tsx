@@ -484,7 +484,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
             {barShown && <NewMessagesBar count={read.unread.length} since={read.unread[0].t} onJump={jump} onRecap={catchUp} />}
             {recap.state && (
                 <div className={`vc-captions-recap-float${barShown ? " vc-captions-recap-below-bar" : ""}`}>
-                    <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onClose={recap.close} onOpenSettings={onOpenSettings} />
+                    <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
                 </div>
             )}
             <SelectionRecap scroller={scroll.ref} lines={shown} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
@@ -589,7 +589,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
             <div className="vc-captions-live">
                 {recap.state && (
                     <div className="vc-captions-recap-float">
-                        <RecapCard state={recap.state} onJump={k => jumpToLine(scroller.current, k)} onRetry={recap.retry} onClose={recap.close} onOpenSettings={onOpenSettings} />
+                        <RecapCard state={recap.state} onJump={k => jumpToLine(scroller.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
                     </div>
                 )}
                 {lines && <SelectionRecap scroller={scroller} lines={lines} onRecap={picked => recap.start(picked, `${picked.length} selected line${picked.length === 1 ? "" : "s"}`)} />}

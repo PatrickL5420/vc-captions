@@ -1,6 +1,6 @@
 /*
  * VoiceCaptions: Recap. A few short points about a stretch of the call, written by a model on
- * Groq (through the app, which keeps the key). Started by hand only: Recap on the "new
+ * Groq or Gemini (through the app, which keeps the key). Started by hand only: Recap on the "new
  * messages" bar, Recap in a saved call, or the Recap button that appears over selected lines.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -22,43 +22,80 @@ export interface RecapLine {
     message?: { channelName: string; };
 }
 
+/** One request's points, and the stretch it covered. */
+interface RecapPart {
+    bullets: { text: string; keys: (string | number)[]; }[];
+    from: number;
+    to: number;
+}
+
 export interface RecapState {
     /** What it covers, e.g. "12 new messages" or "3 selected lines". */
     title: string;
+    /** The latest request: writing, done, or failed (with error). */
     status: "loading" | "done" | "error";
-    bullets: { text: string; keys: (string | number)[]; }[];
     error: string;
+    /** A long stretch is recapped from the start, a part at a time (Continue adds the next). */
+    parts: RecapPart[];
+    /** Lines said in the stretch, and how many of them the parts cover so far. */
+    total: number;
+    covered: number;
 }
 
 const spoken = (l: RecapLine) => !l.event && !l.presence && !!l.text.trim();
+const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-/** A recap of lines, kept in component state; start() can be called again to redo it. */
+/** A recap of lines, kept in component state: start() (again to redo), more() for the next part. */
 export function useRecap() {
     const [state, setState] = useState<RecapState | null>(null);
     const run = useRef(0);
-    const last = useRef<[RecapLine[], string] | null>(null);
-    const start = (lines: RecapLine[], title: string) => {
-        const id = ++run.current;
-        last.current = [lines, title];
-        const sent = lines.filter(spoken);
-        if (!sent.length) {
-            setState({ title, status: "error", bullets: [], error: "There's nothing said to recap here." });
-            return;
-        }
-        setState({ title, status: "loading", bullets: [], error: "" });
-        ask<{ bullets: { text: string; lines: number[]; }[]; }>("recap", {
-            lines: sent.map(l => ({ t: l.t, name: l.self ? "You" : l.name, text: l.text, channel: l.message?.channelName })),
+    const last = useRef<{ lines: RecapLine[]; title: string; sent: RecapLine[]; } | null>(null);
+
+    // Recaps sent[from...], as far as one request goes, and adds it as a part.
+    const request = (id: number, sent: RecapLine[], from: number) => {
+        const rest = sent.slice(from);
+        ask<{ bullets: { text: string; lines: number[]; }[]; next: number | null; }>("recap", {
+            lines: rest.map(l => ({ t: l.t, name: l.self ? "You" : l.name, text: l.text, channel: l.message?.channelName })),
         }).then(
             r => {
                 if (id !== run.current) return;
-                setState({ title, status: "done", error: "", bullets: r.bullets.map(b => ({ text: b.text, keys: b.lines.map(i => sent[i]?.key).filter(k => k != null) })) });
+                const done = r.next == null ? rest.length : Math.max(1, r.next);
+                setState(s => s && {
+                    ...s,
+                    status: "done",
+                    error: "",
+                    covered: from + done,
+                    parts: [...s.parts, {
+                        from: rest[0].t,
+                        to: rest[done - 1].t,
+                        bullets: r.bullets.map(b => ({ text: b.text, keys: b.lines.map(i => rest[i]?.key).filter(k => k != null) })),
+                    }],
+                });
             },
-            e => id === run.current && setState({ title, status: "error", bullets: [], error: e instanceof Error ? e.message : String(e) })
+            e => id === run.current && setState(s => s && { ...s, status: "error", error: errorText(e) })
         );
     };
+
+    const start = (lines: RecapLine[], title: string) => {
+        const id = ++run.current;
+        const sent = lines.filter(spoken);
+        last.current = { lines, title, sent };
+        if (!sent.length) {
+            setState({ title, status: "error", error: "There's nothing said to recap here.", parts: [], total: 0, covered: 0 });
+            return;
+        }
+        setState({ title, status: "loading", error: "", parts: [], total: sent.length, covered: 0 });
+        request(id, sent, 0);
+    };
+    /** Continue: recap the next stretch, added under what's there. */
+    const more = () => {
+        if (!state || !last.current || state.status === "loading" || state.covered >= state.total) return;
+        setState({ ...state, status: "loading", error: "" });
+        request(run.current, last.current.sent, state.covered);
+    };
     const close = () => { run.current++; setState(null); };
-    const retry = () => { if (last.current) start(...last.current); };
-    return { state, start, close, retry };
+    const retry = () => { if (last.current) start(last.current.lines, last.current.title); };
+    return { state, start, more, close, retry };
 }
 
 function SparkIcon() {
@@ -69,18 +106,28 @@ function SparkIcon() {
     );
 }
 
-/** The recap: its points (click one to go to where it was said), with Copy, Again and ✕. */
-export function RecapCard({ state, onJump, onRetry, onClose, onOpenSettings }: { state: RecapState; onJump(key: string | number): void; onRetry(): void; onClose(): void; onOpenSettings?(): void; }) {
+/** The recap: its points (click one to go to where it was said), with Copy, Again and ✕, and
+ * Continue for a long stretch that one request didn't cover. */
+export function RecapCard({ state, onJump, onRetry, onMore, onClose, onOpenSettings }: { state: RecapState; onJump(key: string | number): void; onRetry(): void; onMore(): void; onClose(): void; onOpenSettings?(): void; }) {
     const needsKey = state.status === "error" && /API key/.test(state.error);
+    const box = useRef<HTMLDivElement>(null);
+    const end = useRef<HTMLDivElement>(null);
+    // When Continue adds a part (or starts writing one), show it.
+    useEffect(() => {
+        if (state.parts.length > 1 || (state.parts.length && state.status === "loading")) end.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, [state.parts.length, state.status]);
+    const allPoints = state.parts.flatMap(p => p.bullets.map(b => `• ${b.text}`));
+    const partial = state.covered > 0 && state.covered < state.total;
+    const lastTo = state.parts.at(-1)?.to;
     return (
-        <div className="vc-captions-recap" role="region" aria-label="Recap" aria-busy={state.status === "loading"}>
+        <div className="vc-captions-recap" ref={box} role="region" aria-label="Recap" aria-busy={state.status === "loading"}>
             <div className="vc-captions-recap-head">
                 <SparkIcon />
                 <b>Recap</b>
                 <span className="vc-captions-recap-title">{state.title}</span>
                 <span className="vc-captions-recap-actions">
-                    {state.status === "done" && (
-                        <button type="button" className="vc-captions-icon-btn" title="Copy" aria-label="Copy the recap" onClick={() => void copyToClipboard(state.bullets.map(b => `• ${b.text}`).join("\n")).then(() => showToast({ text: "Recap copied", variant: "success" }))}>
+                    {allPoints.length > 0 && (
+                        <button type="button" className="vc-captions-icon-btn" title="Copy" aria-label="Copy the recap" onClick={() => void copyToClipboard(allPoints.join("\n")).then(() => showToast({ text: "Recap copied", variant: "success" }))}>
                             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 16a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h11a1 1 0 1 1 0 2H4v11a1 1 0 0 1-1 1Z" /><path fill="currentColor" d="M8 6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2H8Z" /></svg>
                         </button>
                     )}
@@ -94,6 +141,20 @@ export function RecapCard({ state, onJump, onRetry, onClose, onOpenSettings }: {
                     </button>
                 </span>
             </div>
+            {state.parts.map((p, n) => (
+                <div key={n} className="vc-captions-recap-part">
+                    {state.parts.length > 1 && <div className="vc-captions-recap-from">{timeFmt.format(p.from)} – {timeFmt.format(p.to)}</div>}
+                    <ul className="vc-captions-recap-list">
+                        {p.bullets.map((b, i) => (
+                            <li key={i}>
+                                {b.keys.length
+                                    ? <button type="button" className="vc-captions-recap-point" title="Go to where this was said" onClick={() => onJump(b.keys[0])}>{b.text}</button>
+                                    : <span className="vc-captions-recap-point">{b.text}</span>}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            ))}
             {state.status === "loading" && (
                 <div className="vc-captions-recap-loading" aria-label="Writing the recap">
                     <span /><span /><span />
@@ -105,20 +166,18 @@ export function RecapCard({ state, onJump, onRetry, onClose, onOpenSettings }: {
                     {needsKey && onOpenSettings && <button type="button" className="vc-captions-btn small primary" onClick={onOpenSettings}>Open settings</button>}
                 </div>
             )}
-            {state.status === "done" && (
-                <ul className="vc-captions-recap-list">
-                    {state.bullets.map((b, i) => (
-                        <li key={i}>
-                            {b.keys.length
-                                ? <button type="button" className="vc-captions-recap-point" title="Go to where this was said" onClick={() => onJump(b.keys[0])}>{b.text}</button>
-                                : <span className="vc-captions-recap-point">{b.text}</span>}
-                        </li>
-                    ))}
-                </ul>
+            {partial && state.status !== "loading" && (
+                <div className="vc-captions-recap-more">
+                    <span>Covers the first {state.covered.toLocaleString()} of {state.total.toLocaleString()} lines{lastTo ? `, up to ${timeFmt.format(lastTo)}` : ""}.</span>
+                    <button type="button" className="vc-captions-btn small" onClick={onMore}>Continue</button>
+                </div>
             )}
+            <div ref={end} />
         </div>
     );
 }
+
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 /** Scrolls to a line and flashes it. */
 export function jumpToLine(scroller: HTMLElement | null, key: string | number) {
@@ -132,34 +191,58 @@ export function jumpToLine(scroller: HTMLElement | null, key: string | number) {
 
 /**
  * Select text across some lines in the scroller, and a small Recap button appears above the
- * selection. It recaps the whole lines the selection touches.
+ * selection. It recaps the whole lines the selection touches. It shows once you let go (not
+ * while dragging), follows the selection as the transcript scrolls (held at the edge when the
+ * selection is out of view), and stays until the selection goes.
  */
 export function SelectionRecap({ scroller, lines, onRecap }: { scroller: { current: HTMLElement | null; }; lines: RecapLine[]; onRecap(lines: RecapLine[]): void; }) {
     const [spot, setSpot] = useState<{ x: number; y: number; from: number; to: number; } | null>(null);
     const linesRef = useRef(lines);
     linesRef.current = lines;
     useEffect(() => {
+        let dragging = false;
+        let frame = 0;
         const rowIndex = (node: Node | null) => {
             const el = node instanceof Element ? node : node?.parentElement;
             const row = el?.closest<HTMLElement>("[data-line-id]");
             if (!row || !scroller.current?.contains(row)) return -1;
             return linesRef.current.findIndex(l => String(l.key) === row.dataset.lineId);
         };
-        const check = () => {
+        const place = () => {
+            frame = 0;
             const sel = window.getSelection();
-            if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) { setSpot(null); return; }
+            const box = scroller.current?.getBoundingClientRect();
+            if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim() || !box) { setSpot(null); return; }
             const a = rowIndex(sel.anchorNode), b = rowIndex(sel.focusNode);
             if (a < 0 || b < 0) { setSpot(null); return; }
             const rect = sel.getRangeAt(0).getBoundingClientRect();
-            setSpot({ x: rect.left + rect.width / 2, y: rect.top, from: Math.min(a, b), to: Math.max(a, b) });
+            // Above the selection, kept inside the transcript when the selection scrolls away.
+            const x = Math.min(Math.max(rect.left + rect.width / 2, box.left + 48), box.right - 48);
+            const y = Math.min(Math.max(rect.top, box.top + 36), box.bottom - 4);
+            setSpot(s => s && s.x === x && s.y === y && s.from === Math.min(a, b) && s.to === Math.max(a, b) ? s : { x, y, from: Math.min(a, b), to: Math.max(a, b) });
         };
-        const hide = () => setSpot(null);
-        document.addEventListener("selectionchange", check);
+        const soon = () => { if (!frame) frame = requestAnimationFrame(place); };
+        const down = (e: MouseEvent) => {
+            if ((e.target as Element | null)?.closest?.(".vc-captions-selrecap")) return;
+            dragging = !!scroller.current?.contains(e.target as Node);
+            if (dragging) setSpot(null);
+        };
+        const up = () => { if (dragging) { dragging = false; soon(); } };
+        // Keyboard selections, double-clicks, and the selection being cleared.
+        const changed = () => { if (!dragging) soon(); };
+        document.addEventListener("mousedown", down, true);
+        document.addEventListener("mouseup", up, true);
+        document.addEventListener("selectionchange", changed);
+        window.addEventListener("resize", soon);
         const el = scroller.current;
-        el?.addEventListener("scroll", hide, { passive: true });
+        el?.addEventListener("scroll", soon, { passive: true });
         return () => {
-            document.removeEventListener("selectionchange", check);
-            el?.removeEventListener("scroll", hide);
+            cancelAnimationFrame(frame);
+            document.removeEventListener("mousedown", down, true);
+            document.removeEventListener("mouseup", up, true);
+            document.removeEventListener("selectionchange", changed);
+            window.removeEventListener("resize", soon);
+            el?.removeEventListener("scroll", soon);
         };
     }, []);
     if (!spot) return null;
@@ -178,7 +261,7 @@ export function SelectionRecap({ scroller, lines, onRecap }: { scroller: { curre
                 onRecap(picked);
             }}
         >
-            <SparkIcon /><span>Recap</span>
+            <SparkIcon /><span>{picked.filter(spoken).length > 1 ? `Recap ${picked.filter(spoken).length} lines` : "Recap"}</span>
         </button>
     );
 }

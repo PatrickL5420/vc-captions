@@ -11,9 +11,8 @@ export const DEFAULTS = {
     model: "standard",
     deepgramKey: "",
     // Recap: which free cloud service writes the summaries, and a key for each.
-    recapProvider: "groq", // "groq", "cerebras" or "gemini"
+    recapProvider: "groq", // "groq" or "gemini"
     groqKey: "",
-    cerebrasKey: "",
     geminiKey: "",
     language: "en",
     port: 7317,

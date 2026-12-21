@@ -21,7 +21,7 @@ export interface AppSettings {
     keyHint: string;
     /** Recap's service, and for each service the last four characters of its key ("" for none).
      * The keys themselves never come here. */
-    recapProvider?: "groq" | "cerebras" | "gemini";
+    recapProvider?: "groq" | "gemini";
     recapKeys?: Record<string, string>;
     hasRecapKey?: boolean;
     recapKeyHint?: string;

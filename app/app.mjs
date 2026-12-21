@@ -161,16 +161,21 @@ async function runRecap(msg) {
     const lines = [];
     msg.lines.forEach((l, i) => {
         const text = str(l?.text, 4000);
-        if (!text.trim() || i < msg.lines.length - 2000) return;
+        if (!text.trim() || i >= 2000) return;
         sent.push(i);
         lines.push({ t: Number.isFinite(l?.t) ? l.t : Date.now(), name: str(l?.name, 100) || "Someone", text, channel: l?.channel ? str(l.channel, 100) : null });
     });
     const started = Date.now();
-    const provider = settings.recapProvider;
+    const provider = PROVIDERS[settings.recapProvider] ? settings.recapProvider : "groq";
     const out = await recap(lines, { provider, key: settings[`${provider}Key`] });
     log(`Recap of ${lines.length} lines by ${PROVIDERS[provider]?.name ?? provider} ${out.model} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-    // The bullets' line numbers point into what was sent: give them back as the plugin's indexes.
-    return { ...out, bullets: out.bullets.map(b => ({ text: b.text, lines: b.lines.map(i => sent[i]) })) };
+    // The bullets' line numbers point into what was sent: give them back as the plugin's
+    // indexes. next: where to carry on from (the plugin's index), or null when it covered all.
+    return {
+        model: out.model,
+        bullets: out.bullets.map(b => ({ text: b.text, lines: b.lines.map(i => sent[i]) })),
+        next: out.count < lines.length ? sent[out.count] : msg.lines.length > 2000 ? 2000 : null,
+    };
 }
 
 /** Someone joined, left, muted, started streaming... in the call, from the plugin, checked before it's written to disk. */
@@ -284,14 +289,16 @@ function updateTray() {
 
 function publicSettings() {
     // API keys never leave the app: the plugin only learns whether one is saved.
-    const { deepgramKey, groqKey, cerebrasKey, geminiKey, ...rest } = settings;
+    // (cerebrasKey: from 2.5.0, when Cerebras was a choice; never sent to the plugin.)
+    const { deepgramKey, groqKey, geminiKey, cerebrasKey: _gone, ...rest } = settings;
+    if (!PROVIDERS[rest.recapProvider]) rest.recapProvider = "groq";
     const recapKeys = Object.fromEntries(Object.keys(PROVIDERS).map(id => [id, settings[`${id}Key`] ? settings[`${id}Key`].slice(-4) : ""]));
     return {
         ...rest,
         hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "",
         // For each Recap service: the last four characters of its key, or "" for none.
         recapKeys,
-        hasRecapKey: !!recapKeys[settings.recapProvider], recapKeyHint: recapKeys[settings.recapProvider] ?? "",
+        hasRecapKey: !!recapKeys[rest.recapProvider], recapKeyHint: recapKeys[rest.recapProvider] ?? "",
     };
 }
 

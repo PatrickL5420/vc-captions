@@ -1197,6 +1197,28 @@ button.vc-captions-recap-point:hover {
     text-decoration: underline;
 }
 
+/* Continue: where a long recap got to, and the button for the next part. */
+.vc-captions-recap-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    color: var(--text-muted, #949ba4);
+    font-size: 0.8125rem;
+}
+
+/* Each continued part says which stretch it covers. */
+.vc-captions-recap-from {
+    margin-top: 0.625rem;
+    color: var(--text-muted, #949ba4);
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
 .vc-captions-recap-error {
     display: flex;
     flex-wrap: wrap;

@@ -105,7 +105,7 @@ The Live tab keeps scrolling to the newest line either way. Lines you missed get
 Recap writes a few short points about part of a call, only when you ask:
 
 - **What you missed:** click **Recap** on the "new messages" bar. It covers everything from the NEW divider down, and doesn't mark anything as read.
-- **Some lines:** select text across the lines you want, then click the **Recap** button that appears over the selection.
+- **Some lines:** select text across the lines you want, then click the **Recap** button that appears over the selection once you let go. It follows the selection as you scroll and stays until you click elsewhere.
 - **A saved call:** **Recap** at the top of the call in History.
 
 Click a point to go to where it was said. Recap uses a cloud model, so the lines you recap are sent to the service you pick under **Recap** in VoiceCaptions' settings. Each has its own key, which stays in the app on your PC, like the Deepgram key:
@@ -114,9 +114,8 @@ Click a point to go to where it was said. Recap uses a cloud model, so the lines
 |---|---|---|---|---|
 | **Groq** (default) | `gpt-oss-120b`, or `gpt-oss-20b` when busy | Free: about 10 recaps a minute, 100 a day | Not kept by default | console.groq.com |
 | **Google Gemini** | `gemini-helium`, then 3.5 / 2.5 Flash-Lite | Free | On the free plan, may be used to improve Google's products | aistudio.google.com |
-| **Cerebras** | `gpt-oss-120b` | $5 trial credit (needs a card, lasts 30 days), then pay as you go | See Cerebras' policies | cloud.cerebras.ai |
 
-(Checked December 2026; these change.) A long catch-up only sends the newest few thousand words.
+(Checked December 2026; these change.) A long stretch is recapped from the start, a few thousand words at a time: the recap says how far it got, and **Continue** adds the next part underneath.
 
 ### Settings in Discord
 

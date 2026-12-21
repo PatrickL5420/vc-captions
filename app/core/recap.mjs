@@ -1,5 +1,5 @@
 // Recap: a few brief bullet points about a stretch of a call, written by a model on a free
-// cloud service (Groq, Cerebras or Google Gemini, all with an OpenAI-style chat API). The
+// cloud service (Groq or Google Gemini, both with an OpenAI-style chat API). The
 // plugin sends the lines; the key stays in the app.
 //
 // Lines go to the model numbered ("[3] 14:02 Mira: ..."), and it answers in JSON with the
@@ -19,15 +19,6 @@ export const PROVIDERS = {
         models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
         extra: () => ({ reasoning_effort: "low" }),
         maxChars: 18_000,
-    },
-    // Not free for long (checked December 2026): $5 of trial credit that needs a payment method
-    // and lasts 30 days, then pay as you go. Trial: 5 requests a minute, 30,000 tokens a minute.
-    cerebras: {
-        name: "Cerebras",
-        url: "https://api.cerebras.ai/v1/chat/completions",
-        models: ["gpt-oss-120b"],
-        extra: () => ({ reasoning_effort: "low" }),
-        maxChars: 40_000,
     },
     // Free plan (checked December 2026): what you send may be used to improve Google's
     // products. Gemini 3 and 4 models always think a little: "minimal" is the least
@@ -78,11 +69,14 @@ Write 2 to 5 bullet points covering what actually matters: decisions, plans, que
 Each point: at most 15 words, plain and specific, naming who said it when that matters. No intro, no filler, no opinions, nothing that wasn't said.
 Answer only with JSON: {"bullets":[{"text":"...","lines":[numbers of the lines it comes from]}]}`;
 
-/** The lines as the model reads them; returns the text and how many lines were left out. */
+/**
+ * The lines as the model reads them, from the first: as many as fit in one request. Returns
+ * the text and how many lines it covers (the rest can be recapped next, from there).
+ */
 export function formatLines(lines, maxChars = PROVIDERS.groq.maxChars) {
     const out = [];
     let chars = 0;
-    for (let i = lines.length - 1; i >= 0 && out.length < MAX_LINES; i--) {
+    for (let i = 0; i < lines.length && out.length < MAX_LINES; i++) {
         const l = lines[i];
         const time = new Date(l.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const where = l.channel ? ` (in #${l.channel})` : "";
@@ -91,7 +85,7 @@ export function formatLines(lines, maxChars = PROVIDERS.groq.maxChars) {
         out.push(row);
         chars += row.length + 1;
     }
-    return { text: out.reverse().join("\n"), skipped: lines.length - out.length };
+    return { text: out.join("\n"), count: out.length };
 }
 
 /** Checks the model's answer: bullets with text, and line numbers that exist (as 0-based indexes). */
@@ -132,16 +126,16 @@ function failure(name, status, body, headers) {
 }
 
 /**
- * Recaps lines: [{ t, name, text, channel? }], oldest first, with a service ("groq",
- * "cerebras" or "gemini") and its key. Returns
- * { bullets: [{ text, lines: [indexes into lines] }], model, skipped }.
+ * Recaps lines: [{ t, name, text, channel? }], oldest first, with a service ("groq" or
+ * "gemini") and its key. A long stretch is recapped from its start: count says how many
+ * lines this covers. Returns { bullets: [{ text, lines: [indexes into lines] }], model, count }.
  */
 export async function recap(lines, { provider: id = "groq", key, signal, fetchImpl = fetch } = {}) {
     const provider = PROVIDERS[id] ?? PROVIDERS.groq;
     const { name } = provider;
     if (!key) throw new Error(`Add a free ${name} API key in VoiceCaptions' settings to use Recap.`);
     if (!lines.length) throw new Error("There's nothing to recap.");
-    const { text, skipped } = formatLines(lines, provider.maxChars);
+    const { text, count } = formatLines(lines, provider.maxChars);
     let last = "";
     for (const model of provider.models) {
         let res;
@@ -167,7 +161,7 @@ export async function recap(lines, { provider: id = "groq", key, signal, fetchIm
         const body = await res.json().catch(() => null);
         if (res.ok) {
             const content = body?.choices?.[0]?.message?.content ?? "";
-            return { bullets: parseRecap(content, lines.length), model, skipped };
+            return { bullets: parseRecap(content, count), model, count };
         }
         last = failure(name, res.status, body, res.headers);
         // A bad key won't work with another model; busy, over the limit or retired might.
