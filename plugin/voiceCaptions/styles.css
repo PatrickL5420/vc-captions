@@ -440,6 +440,63 @@ html:not(.vc-captions-docked) .vc-captions-panel {
     box-shadow: inset 2px 0 0 var(--status-warning, #f0b232);
 }
 
+/* The match you're on is brighter than the other matches. */
+.vc-captions-msg-focus .vc-captions-mark {
+    background: var(--status-warning, #f0b232);
+    color: #000;
+}
+
+/* Find in a saved call: the field, "3 of 12", and previous/next. */
+.vc-captions-find {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.vc-captions-find input {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-captions-find-count {
+    flex: none;
+    padding: 0 0.25rem;
+    color: var(--text-muted, #949ba4);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.vc-captions-icon-btn {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm, 4px);
+    background: none;
+    color: var(--interactive-icon-default, var(--interactive-normal, #b5bac1));
+    cursor: pointer;
+}
+
+.vc-captions-icon-btn:hover:not(:disabled) {
+    background: var(--background-modifier-hover, rgb(255 255 255 / 6%));
+    color: var(--interactive-icon-hover, var(--interactive-hover, #dbdee1));
+}
+
+.vc-captions-icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* Captions can be selected and copied like chat. */
+.vc-captions-msg-text,
+.vc-captions-msg-meta {
+    user-select: text;
+}
+
 .vc-captions-session,
 .vc-captions-hit {
     display: flex;
@@ -982,10 +1039,6 @@ html:not(.vc-captions-docked) .vc-captions-panel {
 }
 
 /* The title bar button: green in a call, red dot for unread. */
-.vc-captions-icon-live {
-    color: var(--status-positive, #23a55a);
-}
-
 .vc-captions-icon-dot {
     fill: var(--status-danger, #f23f43);
 }

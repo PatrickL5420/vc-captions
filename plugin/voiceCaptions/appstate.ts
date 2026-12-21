@@ -58,6 +58,8 @@ export interface SessionMeta {
     engine?: string | null;
     participants?: Record<string, string>;
     avatars?: Record<string, string>;
+    /** On the open session: whether captions are being saved to it right now. */
+    recording?: boolean;
 }
 
 export interface SessionLine {

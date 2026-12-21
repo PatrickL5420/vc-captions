@@ -44,8 +44,10 @@ export class Recorder extends EventEmitter {
         service.on("caption", c => this.onCaption(c));
     }
 
+    /** The open session, with recording: whether captions are being saved to it right now
+     * (false while it waits for you to come back after stopping captions or leaving). */
     current() {
-        return this.active ? { ...this.active.meta } : null;
+        return this.active ? { ...this.active.meta, recording: !!this.segment } : null;
     }
 
     onState({ state }) {
@@ -89,13 +91,17 @@ export class Recorder extends EventEmitter {
     }
 
     openSegment() {
-        if (this.call && this.captionsOn && !this.segment) this.segment = { start: Date.now(), written: false };
+        if (this.call && this.captionsOn && !this.segment) {
+            this.segment = { start: Date.now(), written: false };
+            if (this.active) this.emit("session", this.current());
+        }
     }
 
     closeSegment(at) {
         if (!this.segment) return;
         if (this.segment.written && this.active) this.write(() => this.store.addEvent(this.active, { at, event: "stopped" }));
         this.segment = null;
+        if (this.active) this.emit("session", this.current());
     }
 
     /** You left the call: the session waits 10 minutes for you to come back. */

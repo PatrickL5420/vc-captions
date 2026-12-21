@@ -683,7 +683,7 @@ function TitleBarButton() {
     const { titleBarButton } = settings.use(["titleBarButton"]);
     const inCall = useStateFromStores([SelectedChannelStore], () => !!SelectedChannelStore.getVoiceChannelId());
     useApp();
-    return <TranscriptButton onOpenSettings={openSettings} visible={titleBarButton || inCall} inCall={inCall} />;
+    return <TranscriptButton onOpenSettings={openSettings} visible={titleBarButton || inCall} />;
 }
 
 export default definePlugin({

@@ -121,3 +121,23 @@ test("chat messages are saved while captions record, and the read position is ke
     assert.equal(meta.lines, 2, "markers aren't counted as lines");
     s.rec.close();
 });
+
+test("the open session says whether it's recording right now", async () => {
+    const s = setup();
+    const seen = [];
+    s.rec.on("session", m => seen.push(m?.recording ?? null));
+    s.call("100");
+    s.captions(true);
+    s.say("one");
+    assert.equal(s.rec.current().recording, true);
+    s.captions(false); // stopped, still in the call: the session waits, not recording
+    assert.equal(s.rec.current().recording, false);
+    s.captions(true);
+    assert.equal(s.rec.current().recording, true);
+    s.call(null); // left the call
+    assert.equal(s.rec.current().recording, false);
+    assert.deepEqual(seen.slice(-4), [true, false, true, false]);
+    await sleep(MERGE + 100);
+    assert.equal(s.rec.current(), null);
+    s.rec.close();
+});

@@ -256,10 +256,13 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
     );
 }
 
-/** Lines as chat messages: one header per person per 5 minutes, like Discord. */
-function Messages({ lines, query = "", focus = null, dividerKey = null }: { lines: Line[]; query?: string; focus?: number | null; dividerKey?: string | number | null; }) {
+/** Lines as chat messages: one header per person per 5 minutes, like Discord. query: the
+ * lines are filtered by it (each gets a header); mark: highlighted without filtering.
+ * focusKey: the line to show and scroll to. */
+function Messages({ lines, query = "", mark = "", focus = null, focusKey = null, dividerKey = null }: { lines: Line[]; query?: string; mark?: string; focus?: number | null; focusKey?: Line["key"] | null; dividerKey?: string | number | null; }) {
     const focusRef = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => { focusRef.current?.scrollIntoView({ block: "center" }); }, [focus, lines.length > 0]);
+    useLayoutEffect(() => { focusRef.current?.scrollIntoView({ block: "center" }); }, [focus, focusKey, lines.length > 0]);
+    const marked = query || mark;
     let prevDay = "";
     return (
         <>
@@ -278,7 +281,7 @@ function Messages({ lines, query = "", focus = null, dividerKey = null }: { line
                     );
                 }
                 const head = !!query || newDay || divider || !prev || !!prev.event || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
-                const focused = focus != null && l.t === focus;
+                const focused = focusKey != null ? l.key === focusKey : focus != null && l.t === focus;
                 return (
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
@@ -290,13 +293,13 @@ function Messages({ lines, query = "", focus = null, dividerKey = null }: { line
                             <div className="vc-captions-msg-body">
                                 {head && (
                                     <div className="vc-captions-msg-meta">
-                                        <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, query)}</span>
+                                        <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, marked)}</span>
                                         <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
                                     </div>
                                 )}
                                 {l.message
-                                    ? <MessageBox m={l.message} query={query} />
-                                    : <div className="vc-captions-msg-text">{highlight(l.text, query)}</div>}
+                                    ? <MessageBox m={l.message} query={marked} />
+                                    : <div className="vc-captions-msg-text">{highlight(l.text, marked)}</div>}
                             </div>
                         </div>
                     </div>
@@ -408,8 +411,27 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
 }
 
 /** One past call, opened from History. */
-function SessionView({ meta, focus, onBack, setCopy }: { meta: SessionMeta; focus: number | null; onBack(): void; setCopy(lines: Line[] | null): void; }) {
+function SessionView({ meta, focus, query = "", onBack, setCopy }: { meta: SessionMeta; focus: number | null; query?: string; onBack(): void; setCopy(lines: Line[] | null): void; }) {
     const [lines, setLines] = useState<Line[] | null>(null);
+    // Find in this call: every match highlighted, one at a time shown and scrolled to.
+    const [find, setFind] = useState(query);
+    const [current, setCurrent] = useState(0);
+    const f = find.trim().toLowerCase();
+    const matches = useMemo(
+        () => !f || !lines ? [] : lines.filter(l => !l.event && (l.text.toLowerCase().includes(f) || l.name.toLowerCase().includes(f))),
+        [lines, f]
+    );
+    // A new search starts at the line you came from (a search hit), else at the first match.
+    useEffect(() => {
+        const from = focus != null ? matches.findIndex(l => l.t === focus) : -1;
+        setCurrent(from >= 0 ? from : 0);
+    }, [matches]);
+    const step = (by: number) => matches.length && setCurrent(c => (c + by + matches.length) % matches.length);
+    const onFindKey = (e: { key: string; shiftKey: boolean; preventDefault(): void; }) => {
+        if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+        else if (e.key === "Escape" && find) { e.preventDefault(); setFind(""); }
+    };
+    const focusKey = matches.length ? matches[Math.min(current, matches.length - 1)].key : null;
     const [divider, setDivider] = useState<string | number | null>(null);
     const [error, setError] = useState("");
     useEffect(() => {
@@ -449,11 +471,21 @@ function SessionView({ meta, focus, onBack, setCopy }: { meta: SessionMeta; focu
                 </div>
                 <button type="button" className="vc-captions-btn small" title="Show this call's files" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}>Folder</button>
             </div>
+            <div className="vc-captions-panel-search vc-captions-find">
+                <input type="search" placeholder="Find in this call" value={find} onChange={e => setFind(e.currentTarget.value)} onKeyDown={onFindKey} aria-label="Find in this call" />
+                {f && <span className="vc-captions-find-count" aria-live="polite">{matches.length ? `${Math.min(current, matches.length - 1) + 1} of ${matches.length}` : "No matches"}</span>}
+                <button type="button" className="vc-captions-icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!matches.length} onClick={() => step(-1)}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 7.6 4.7 14.9a1 1 0 0 0 1.4 1.4L12 10.4l5.9 5.9a1 1 0 0 0 1.4-1.4L12 7.6Z" /></svg>
+                </button>
+                <button type="button" className="vc-captions-icon-btn" title="Next match (Enter)" aria-label="Next match" disabled={!matches.length} onClick={() => step(1)}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16.4 4.7 9.1a1 1 0 0 1 1.4-1.4l5.9 5.9 5.9-5.9a1 1 0 0 1 1.4 1.4L12 16.4Z" /></svg>
+                </button>
+            </div>
             <div className="vc-captions-panel-scroller">
                 {error && <div className="vc-captions-panel-empty">{error}</div>}
                 {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
                 {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
-                {lines && <Messages lines={lines} focus={focus} dividerKey={divider} />}
+                {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} />}
             </div>
         </>
     );
@@ -463,7 +495,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
     const app = useApp();
     const [query, setQuery] = useState("");
     const [hits, setHits] = useState<SearchHit[] | null>(null);
-    const [opened, setOpened] = useState<{ meta: SessionMeta; focus: number | null; } | null>(null);
+    const [opened, setOpened] = useState<{ meta: SessionMeta; focus: number | null; query?: string; } | null>(null);
     const q = query.trim();
 
     useEffect(() => { void ask("list-sessions").catch(() => { }); setCopy(null); }, []);
@@ -479,7 +511,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
     if (!app.authed) {
         return <div className="vc-captions-panel-scroller"><div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div></div>;
     }
-    if (opened) return <SessionView meta={opened.meta} focus={opened.focus} onBack={() => setOpened(null)} setCopy={setCopy} />;
+    if (opened) return <SessionView meta={opened.meta} focus={opened.focus} query={opened.query} onBack={() => setOpened(null)} setCopy={setCopy} />;
 
     const sessions = app.sessions;
     const byId = new Map(sessions.map(s => [s.id, s]));
@@ -497,7 +529,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
                         {hits?.map((h, i) => (
                             <button key={i} type="button" className="vc-captions-hit" onClick={() => {
                                 const meta = byId.get(h.session) ?? { id: h.session, title: h.title, start: h.start, end: null, lines: 0 };
-                                setOpened({ meta, focus: h.t });
+                                setOpened({ meta, focus: h.t, query: q });
                             }}>
                                 <small>{h.title} · {dayLabel(h.t)}, {timeFmt.format(h.t)}</small>
                                 <span><b>{highlight(h.name ?? "", q)}</b> {highlight(h.text ?? "", q)}</span>
@@ -514,7 +546,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
                             const day = dayLabel(s.start);
                             const showDay = day !== lastDay;
                             lastDay = day;
-                            const live = app.session?.id === s.id;
+                            const live = app.session?.id === s.id && app.session.recording === true;
                             const end = s.end ?? (s as { lastLine?: number; }).lastLine ?? s.start;
                             const names = Object.values(s.participants ?? {});
                             return (
@@ -544,7 +576,7 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     const [copyLines, setCopy] = useState<Line[] | null>(null);
 
     useEffect(() => {
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPanelOpen(false); };
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setPanelOpen(false); };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
     }, []);
@@ -573,10 +605,10 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     );
 }
 
-/** The title bar button's icon: green while you're in a call, with a red dot for unread. */
-function CaptionsIcon({ inCall, unread }: { inCall: boolean; unread: boolean; }) {
+/** The title bar button's icon, with a red dot for unread. */
+function CaptionsIcon({ unread }: { unread: boolean; }) {
     return (
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" className={inCall ? "vc-captions-icon-live" : undefined}>
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
             <mask id="vc-captions-dot-mask">
                 <rect width="24" height="24" fill="white" />
                 {unread && <circle cx="19" cy="5" r="6" fill="black" />}
@@ -588,7 +620,7 @@ function CaptionsIcon({ inCall, unread }: { inCall: boolean; unread: boolean; })
 }
 
 /** The title bar button ("Captions"): opens and closes the panel. */
-function TranscriptButtonInner({ onOpenSettings, visible, inCall = false }: { onOpenSettings(): void; visible: boolean; inCall?: boolean; }) {
+function TranscriptButtonInner({ onOpenSettings, visible }: { onOpenSettings(): void; visible: boolean; }) {
     const { open: isOpen } = usePanel();
     const read = useReadState();
     if (!visible && !isOpen) return null;
@@ -600,7 +632,7 @@ function TranscriptButtonInner({ onOpenSettings, visible, inCall = false }: { on
                 onClick={() => setPanelOpen(!isOpen)}
                 tooltip={isOpen ? "Hide captions" : unread ? `Captions: ${read.unread.length} new` : "Captions"}
                 aria-label="Captions"
-                icon={() => <CaptionsIcon inCall={inCall} unread={unread} />}
+                icon={() => <CaptionsIcon unread={unread} />}
                 selected={isOpen}
             />
             {isOpen && ReactDOM.createPortal(
