@@ -136,6 +136,34 @@ function notePluginVersion(v) {
     broadcast({ type: "update", update: updateState() });
 }
 
+const str = (v, max) => String(v ?? "").slice(0, max);
+const snowflake = v => /^\d{1,20}$/.test(String(v ?? "")) ? String(v) : null;
+
+/** A chat message from the plugin, checked and trimmed before it's written to disk. */
+function chatLine(m) {
+    const msg = m.message ?? {};
+    const userId = snowflake(m.userId);
+    if (!userId || !snowflake(msg.id) || !snowflake(msg.channelId)) throw new Error("Bad message");
+    return {
+        at: Number.isFinite(m.at) ? m.at : Date.now(),
+        userId,
+        name: str(m.name, 100) || userId,
+        text: str(m.text, 4000),
+        avatar: typeof m.avatar === "string" && /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//.test(m.avatar) ? m.avatar : null,
+        message: {
+            id: String(msg.id),
+            channelId: String(msg.channelId),
+            guildId: snowflake(msg.guildId),
+            channelName: str(msg.channelName, 100),
+            attachments: (Array.isArray(msg.attachments) ? msg.attachments : []).slice(0, 10).map(a => ({
+                name: str(a?.name, 200),
+                url: typeof a?.url === "string" && /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//.test(a.url) ? a.url : "",
+                image: !!a?.image,
+            })),
+        },
+    };
+}
+
 /** Requests from the plugin (with the token). Returns the answer, or throws. */
 async function handlePluginRequest(request) {
     // The request's own id is separate from its arguments (which can have an id too).
@@ -152,6 +180,8 @@ async function handlePluginRequest(request) {
         }
         case "search": return (await recorder.store.search(String(msg.query ?? ""))) ?? null;
         case "check-update": await checkUpdate(); return updateState();
+        case "add-message": return recorder.addMessage(chatLine(msg));
+        case "mark-read": return recorder.markRead(Number(msg.t));
         case "open-logs": mkdirSync(LOG_DIR, { recursive: true }); openPath(LOG_DIR); return true;
         // These report back through announcements (download progress, update progress).
         case "start": case "stop": case "download": case "cancel": case "remove":

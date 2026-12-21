@@ -870,3 +870,122 @@ html:not(.vc-captions-docked) .vc-captions-panel {
     background: var(--background-mod-normal, rgb(255 255 255 / 6%));
     font-size: 0.8125rem;
 }
+
+/* ---- Last read (Live tab) ---- */
+
+/* Holds Discord's "new messages" bar over the scrolling transcript. */
+.vc-captions-live {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* Discord resets buttons globally; this keeps the bar's buttons clean if it doesn't here. */
+.vc-captions-newbar button {
+    border: 0;
+    font-family: inherit;
+}
+
+/* Discord's divider, spaced like it is between chat messages. */
+.vc-captions-newdiv {
+    margin: 0.75rem 0.875rem 0.5rem 1rem;
+}
+
+/* Fallbacks, only if Discord renamed its classes (normally Discord's own styles apply). */
+.vc-captions-newdiv:not([class*="divider_"]) {
+    position: relative;
+    height: 0;
+    border-top: 1px solid #f23f43;
+}
+
+.vc-captions-newdiv:not([class*="divider_"]) .vc-captions-newpill {
+    position: absolute;
+    top: -7px;
+    right: 0;
+    padding: 0 4px;
+    border-radius: 0 4px 4px 0;
+    background: #f23f43;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 13px;
+    text-transform: uppercase;
+}
+
+.vc-captions-newdiv:not([class*="divider_"]) svg {
+    display: none;
+}
+
+.vc-captions-newbar:not([class*="newMessagesBar_"]) {
+    position: absolute;
+    top: 0;
+    left: 8px;
+    right: 16px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 16px;
+    border-radius: 0 0 8px 8px;
+    background: var(--brand-500, #5865f2);
+    color: #fff;
+    font-size: 14px;
+}
+
+.vc-captions-newbar:not([class*="newMessagesBar_"]) button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.vc-captions-newbar:not([class*="newMessagesBar_"]) .vc-captions-newbar-main {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: start;
+}
+
+/* "Captions started" / "Captions stopped" between wavy lines. */
+.vc-captions-wavy {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 1rem 1rem 0.5rem;
+    color: var(--text-muted, #949ba4);
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.vc-captions-wave {
+    flex: 1;
+    height: 6px;
+    background: currentColor;
+    opacity: 0.6;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 3 Q3 0 6 3 T12 3' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") repeat-x left center / 12px 6px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 3 Q3 0 6 3 T12 3' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") repeat-x left center / 12px 6px;
+}
+
+.vc-captions-wavy-started .vc-captions-wave {
+    background: var(--status-positive, #23a55a);
+}
+
+.vc-captions-wavy-label {
+    flex: none;
+}
+
+/* The title bar button: green in a call, red dot for unread. */
+.vc-captions-icon-live {
+    color: var(--status-positive, #23a55a);
+}
+
+.vc-captions-icon-dot {
+    fill: var(--status-danger, #f23f43);
+}

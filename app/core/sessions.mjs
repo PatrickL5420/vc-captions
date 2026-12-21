@@ -7,7 +7,8 @@
 //       2026-12-17/
 //         14-32-05 My Server - general/
 //           transcript.txt     readable transcript
-//           transcript.jsonl   one caption per line (what the app reads)
+//           transcript.jsonl   one line per caption, chat message or "captions
+//                              started/stopped" event (what the app reads)
 //           session.json       when, where, who, and how many lines
 //
 // Lines are appended as they arrive, and session.json is replaced atomically,
@@ -85,15 +86,34 @@ export class SessionStore {
         return { dir, meta, dirty: false };
     }
 
-    addLine(session, { at, userId, name, text, avatar }) {
+    /**
+     * A caption, or (with message) a chat message from a watched channel:
+     * message = { id, channelId, guildId, channelName, attachments: [{ name, url, image }] }.
+     */
+    addLine(session, { at, userId, name, text, avatar, message }) {
         const { dir, meta } = session;
-        appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify({ t: at, userId, name, text }) + "\n");
+        const line = { t: at, userId, name, text };
+        if (message) line.message = message;
+        appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify(line) + "\n");
         const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-        appendFileSync(join(dir, "transcript.txt"), `[${time}] ${name}: ${text}\n`);
+        const files = message?.attachments?.length ? ` [${message.attachments.map(a => a.name).join(", ")}]` : "";
+        appendFileSync(join(dir, "transcript.txt"), message
+            ? `[${time}] ${name} in ${message.channelName}: ${text}${files}\n`
+            : `[${time}] ${name}: ${text}\n`);
         meta.lines++;
         meta.participants[userId] = name;
         if (avatar) (meta.avatars ??= {})[userId] = avatar;
         meta.lastLine = at;
+        session.dirty = true;
+    }
+
+    /** "Captions started" or "Captions stopped": where captions were turned on or off. */
+    addEvent(session, { at, event }) {
+        const { dir, meta } = session;
+        appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify({ t: at, event }) + "\n");
+        const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        appendFileSync(join(dir, "transcript.txt"), `\n~~~ Captions ${event} at ${time} ~~~\n\n`);
+        if (event === "stopped") meta.lastStopped = at;
         session.dirty = true;
     }
 
@@ -186,10 +206,11 @@ export class SessionStore {
         for (const meta of this.list()) {
             if (meta.end) continue;
             const dir = this.dirFor(meta.id);
-            const lines = this.read(meta.id);
+            const all = this.read(meta.id);
+            const lines = all.filter(l => !l.event);
             meta.lines = lines.length;
             for (const l of lines) meta.participants[l.userId] = l.name;
-            meta.end = lines.at(-1)?.t ?? meta.start;
+            meta.end = all.at(-1)?.t ?? meta.start;
             meta.recovered = true;
             writeJsonAtomic(join(dir, "session.json"), meta);
             this.cache.set(meta.id, meta);

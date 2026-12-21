@@ -1,0 +1,123 @@
+// Session recording rules: segments, "captions started/stopped" markers, merging
+// sessions of the same channel, Discord reloads, chat messages and the read position.
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { Recorder } from "../core/recorder.mjs";
+
+const MERGE = 300;
+const GRACE = 120;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function setup() {
+    const root = mkdtempSync(join(tmpdir(), "vcc-rec-"));
+    const service = new EventEmitter();
+    service.state = "stopped";
+    const rec = new Recorder(service, root, { mergeMs: MERGE, graceMs: GRACE });
+    const sessions = [];
+    rec.on("session", s => { if (s && !sessions.includes(s.id)) sessions.push(s.id); });
+    let t = Date.now();
+    const at = () => (t += 1000);
+    const captions = on => { service.state = on ? "running" : "stopped"; service.emit("state", { state: service.state }); };
+    const call = id => service.emit("discord", { connected: true, channel: id ? { id, name: `ch${id}`, guildId: "9", guildName: "S" } : null });
+    const say = text => service.emit("caption", { final: true, userId: "1", name: "Mira", text, at: at() });
+    const lines = id => readFileSync(join(root, ...id.split("/"), "transcript.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const shape = id => lines(id).map(l => l.event ? `[${l.event}]` : l.message ? `msg:${l.text}` : l.text);
+    return { rec, service, sessions, captions, call, say, lines, shape, at, root };
+}
+
+test("stopping and starting captions in the same call keeps one session, with markers", async () => {
+    const s = setup();
+    s.call("100");
+    s.captions(true);
+    s.say("one");
+    s.captions(false);
+    s.captions(true);
+    s.say("two");
+    s.captions(false);
+    s.rec.close();
+    assert.equal(s.sessions.length, 1);
+    assert.deepEqual(s.shape(s.sessions[0]), ["[started]", "one", "[stopped]", "[started]", "two", "[stopped]"]);
+});
+
+test("captions turned on and off in silence leave no session", () => {
+    const s = setup();
+    s.call("100");
+    s.captions(true);
+    s.captions(false);
+    s.rec.close();
+    assert.equal(s.sessions.length, 0);
+});
+
+test("leaving and rejoining the same channel within the window continues the session", async () => {
+    const s = setup();
+    s.captions(true);
+    s.call("100");
+    s.say("before");
+    s.call(null); // left
+    await sleep(MERGE / 3);
+    s.call("100"); // back
+    s.say("after");
+    s.rec.close();
+    assert.equal(s.sessions.length, 1);
+    assert.deepEqual(s.shape(s.sessions[0]), ["[started]", "before", "[stopped]", "[started]", "after", "[stopped]"]);
+});
+
+test("another channel, or coming back too late, starts a new session", async () => {
+    const s = setup();
+    s.captions(true);
+    s.call("100");
+    s.say("in 100");
+    s.call("200"); // straight to another channel
+    s.say("in 200");
+    s.call(null);
+    await sleep(MERGE + 150); // gone longer than the window
+    s.call("200");
+    s.say("200 again");
+    s.rec.close();
+    assert.equal(s.sessions.length, 3);
+    assert.deepEqual(s.shape(s.sessions[0]), ["[started]", "in 100", "[stopped]"]);
+    assert.deepEqual(s.shape(s.sessions[1]), ["[started]", "in 200", "[stopped]"]);
+    // The ended session's end time is when captions stopped, not when the window ran out.
+    const meta = JSON.parse(readFileSync(join(s.root, ...s.sessions[1].split("/"), "session.json"), "utf8"));
+    assert.equal(meta.end, meta.lastStopped);
+});
+
+test("a Discord reload in the same call isn't a stop", async () => {
+    const s = setup();
+    s.captions(true);
+    s.call("100");
+    s.say("one");
+    s.service.emit("discord", { connected: false, channel: null });
+    await sleep(GRACE / 3);
+    s.call("100");
+    s.say("two");
+    s.rec.close();
+    assert.equal(s.sessions.length, 1);
+    assert.deepEqual(s.shape(s.sessions[0]), ["[started]", "one", "two", "[stopped]"]);
+});
+
+test("chat messages are saved while captions record, and the read position is kept", () => {
+    const s = setup();
+    const msg = text => ({ at: s.at(), userId: "2", name: "Jo", text, message: { id: "5", channelId: "100", guildId: "9", channelName: "ch100 chat", attachments: [] } });
+    s.call("100");
+    assert.equal(s.rec.addMessage(msg("captions off")), false, "not saved while captions are off");
+    s.captions(true);
+    assert.equal(s.rec.addMessage(msg("hello")), true);
+    s.say("hi Jo");
+    const readAt = s.at();
+    assert.equal(s.rec.markRead(readAt), true);
+    s.rec.markRead(readAt - 5000); // never goes back
+    s.rec.flush();
+    const id = s.sessions[0];
+    assert.deepEqual(s.shape(id), ["[started]", "msg:hello", "hi Jo"]);
+    assert.equal(s.lines(id)[1].message.channelName, "ch100 chat");
+    const meta = JSON.parse(readFileSync(join(s.root, ...id.split("/"), "session.json"), "utf8"));
+    assert.equal(meta.readUpTo, readAt);
+    assert.equal(meta.lines, 2, "markers aren't counted as lines");
+    s.rec.close();
+});

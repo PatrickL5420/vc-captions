@@ -20,7 +20,7 @@ The two are released separately. From 1.0, the app needs plugin 0.6 or newer; an
 ## Install the app (Windows)
 
 1. Download `VoiceCaptions-Setup-….exe` from the latest **VoiceCaptions** release on the [Releases page](../../releases) and run it. It installs for your Windows account only, so it doesn't ask for admin rights. Node.js is included.
-2. Install the plugin (below), then set VoiceCaptions up from Discord: click the **VoiceCaptions** button in Discord's title bar (top right), or open VoiceCaptions' plugin settings. Choose how to recognize speech:
+2. Install the plugin (below), then set VoiceCaptions up from Discord: click the **Captions** button in Discord's title bar (top right), or open VoiceCaptions' plugin settings. Choose how to recognize speech:
    - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time. See [Local models](#local-models) to pick one.
    - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit. The key stays in the app on your PC; Discord only ever sees its last four characters.
 3. Use the **Transcribe** button next to Deafen in Discord. To check it works without a call, use **Test microphone** in the plugin settings and talk.
@@ -59,7 +59,7 @@ The dot at the top right shows what the app sees in Discord:
 
 ### Sessions
 
-Each voice call you're in while captions are on is saved as a session, once someone says something. Leaving and rejoining the same channel within a minute continues the same session. Sessions are in `%APPDATA%\VoiceCaptions\sessions`, one folder per call:
+Each voice call you're in while captions are on is saved as a session, once someone says something, together with the chat messages shown in the Live tab and how far you've read. Turning captions off and on again without leaving, or leaving and rejoining the same voice channel within 10 minutes, continues the same session; the transcript marks each time with "Captions stopped" and "Captions started", so every session starts and ends with one. Sessions are in `%APPDATA%\VoiceCaptions\sessions`, one folder per call:
 
 ```
 sessions\
@@ -88,9 +88,15 @@ The plugin adds a **Transcribe** button to the right of Deafen at the bottom lef
 
 ### Where captions show up
 
-- **Caption box:** floats over Discord with each person's avatar, their name in their server role colour, and a green ring while they talk. It uses Discord's theme colours (dark, light or custom) and follows Discord's font scaling. Each person gets at most two lines, newest words last; words still being recognised are fainter.
+- **Caption box** (off by default; turn on **Show caption box**): floats over Discord with each person's avatar, their name in their server role colour, and a green ring while they talk. It uses Discord's theme colours (dark, light or custom) and follows Discord's font scaling. Each person gets at most two lines, newest words last; words still being recognised are fainter.
 - **Call tiles:** in the call view (and the pop-out call), each person's words appear on their tile. The caption box hides while tiles are on screen.
-- **VoiceCaptions panel:** the **VoiceCaptions** button in Discord's title bar (top right) opens a panel on the right with two tabs. Like Discord's search results, it takes its own space: the chat or call view gets narrower, so everything else stays visible and usable. The member list hides while the panel is open and comes back when you close it (if you open the member list yourself meanwhile, it stays). **Live** shows everything said in the current call, styled like chat, with search and copy. Messages sent in the call's own text chat show up there too, under the person's name like their captions but in a rounded box; click the box to go to the message. To add messages from other channels, right-click a channel and choose **Show in VoiceCaptions** (the list is in the plugin settings, where you can remove them). if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
+- **Captions panel:** the **Captions** button in Discord's title bar (top right, green while you're in a call) opens a panel on the right with two tabs. Like Discord's search results, it takes its own space: the chat or call view gets narrower, so everything else stays visible and usable. The member list hides while the panel is open and comes back when you close it (if you open the member list yourself meanwhile, it stays). **Live** shows everything said in the current call, styled like chat, with search and copy. Messages sent in the call's own text chat show up there too, under the person's name like their captions but in a rounded box; click the box to go to the message. To add messages from other channels, right-click a channel and choose **Show in VoiceCaptions** (the list is in the plugin settings, where you can remove them). if captions can't start yet (no model, no key), it says what to do and lets you fix it there. **History** has every saved call (see [Sessions](#sessions)). The gear opens the settings.
+
+### Last read
+
+Like a Discord channel, the Live tab keeps track of what you've read. A line counts as read once it has been on screen for a moment while you're actually using the panel: Discord focused, the Live tab open, and your last click, keypress, scroll or mouse movement in the panel rather than somewhere else in Discord. The caption box and call tiles never count.
+
+The Live tab keeps scrolling to the newest line either way. Lines you missed get Discord's red **NEW** divider above them and the blue "12 new messages since 3:42 PM" bar at the top (click it to jump there, or **Mark As Read**). While the panel is closed or you're elsewhere, the **Captions** button shows a red dot. Your read position is saved with the session, and History shows the same divider where you stopped reading.
 
 ### Settings in Discord
 
@@ -117,6 +123,7 @@ VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app
 | Tile captions | Shows captions on each person's tile in the call view |
 | Include call chat | Shows messages from the call's own text chat in the Live tab |
 | Other channels | The channels you added with **Show in VoiceCaptions**; their messages show in the Live tab too |
+| Show caption box | The floating caption box (off by default) |
 | Position, font size, speakers shown, linger | How the caption box looks; linger also applies to tiles |
 
 ## How it works
@@ -185,7 +192,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 
 ### Files
 
-- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles, `panel.tsx` the title bar button and the Live/History panel, `messages.tsx` chat messages from watched channels, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
+- `plugin/voiceCaptions/`: the plugin. `index.tsx` finds each person's stream, reports the call you're in, shows captions and adds the Transcribe button. `audio.ts` captures and converts audio, `captions.ts` keeps what each person is saying and the call's transcript, `overlay.ts` draws the caption box, `inline.tsx` the captions on call tiles, `panel.tsx` the title bar button and the Live/History panel, `messages.tsx` chat messages from watched channels, `readstate.ts` what you've read, `appui.tsx` the app's settings and setup screens, `appstate.ts` what the app reports, `styles.css` their look, and `native.ts` is the bridge to the app and starts it.
 - `app/app.mjs`: the app. The plugin talks to it over the same connection as the audio; `app/protocol.mjs` describes the messages.
 - `app/server.mjs`: the app without a window.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.

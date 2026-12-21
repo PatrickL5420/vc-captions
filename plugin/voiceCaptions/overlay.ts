@@ -8,6 +8,8 @@
 import { captions, Speaker } from "./captions";
 
 export interface OverlayOptions {
+    /** The "Show caption box" setting (off by default). */
+    enabled: boolean;
     position: "bottom" | "top";
     fontSize: number;
     maxSpeakers: number;
@@ -66,7 +68,7 @@ export class CaptionOverlay {
         const opts = this.opts();
         this.root.dataset.position = opts.position;
         this.root.style.fontSize = `${opts.fontSize / 16}rem`;
-        this.root.hidden = this.suppressed;
+        this.root.hidden = this.suppressed || !opts.enabled;
 
         const cutoff = Date.now() - opts.lingerSeconds * 1000;
         const visible = [...captions.speakers.values()]

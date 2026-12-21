@@ -14,7 +14,8 @@
 //       { type: "request", id, cmd, args }   needs the token. cmd: "state", "save",
 //           "download", "cancel", "remove", "list-sessions", "load-session", "search",
 //           "open-session", "open-data", "open-logs", "check-update", "install-update",
-//           "restart", "start", "stop"
+//           "restart", "start", "stop", "add-message" (a chat message shown in the Live tab,
+//           saved with the session while captions record), "mark-read" ({ t }: read up to)
 //
 // App -> plugin, newline-delimited JSON:
 //   { type: "caption", userId, text, final }

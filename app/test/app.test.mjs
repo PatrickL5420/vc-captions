@@ -198,10 +198,24 @@ test("a call is saved as a session the plugin can list, read and search", { skip
     assert.deepEqual(readdirSync(dir).filter(f => !f.endsWith(".tmp")).sort(), ["session.json", "transcript.jsonl", "transcript.txt"]);
     assert.match(readFileSync(join(dir, "transcript.txt"), "utf8"), /\] Mira: .*yellow lamps/i);
 
+    // A chat message shown in the plugin's Live tab is saved with the session, and so is
+    // how far you've read.
+    const sent = await p.ask("add-message", {
+        at: Date.now(), userId: "5678", name: "Jo", text: "link in chat",
+        message: { id: "4242", channelId: "20", guildId: "30", channelName: "Lounge chat", attachments: [{ name: "a.png", url: "https://evil.example/x.png", image: true }] },
+    });
+    assert.equal(sent.result, true);
+    assert.equal((await p.ask("add-message", { userId: "x", message: {} })).ok, false, "bad input is refused");
+    const readAt = Date.now();
+    assert.equal((await p.ask("mark-read", { t: readAt })).result, true);
+
     const list = await p.ask("list-sessions");
     assert.ok(list.result.some(s => s.id === id));
+    await until(async () => (await p.ask("load-session", { id })).result.meta.readUpTo === readAt);
     const loaded = await p.ask("load-session", { id });
-    assert.equal(loaded.result.lines.length, 1);
+    const kinds = loaded.result.lines.map(l => l.event ? `[${l.event}]` : l.message ? "message" : "caption");
+    assert.deepEqual(kinds, ["[started]", "caption", "message"]);
+    assert.equal(loaded.result.lines[2].message.attachments[0].url, "", "only Discord's own image servers are kept");
     assert.equal(loaded.result.meta.participants["1234"], "Mira");
     const found = await p.ask("search", { query: "LAMPS" });
     assert.equal(found.result.length, 1);

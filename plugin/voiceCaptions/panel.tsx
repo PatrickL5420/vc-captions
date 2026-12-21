@@ -17,12 +17,20 @@ import type { ReactNode } from "react";
 import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
 import { ChatMessage, useCaptions } from "./captions";
+import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
 
 // The same title bar button Vencord's own toolbox uses.
 const HeaderBarIcon = findComponentByCodeLazy(".HEADER_BAR_BADGE_BOTTOM,", 'position:"bottom"');
 // Discord's main layout (server list, channel list, page). The panel docks like Discord's
 // search panel: the page gets narrower, and the panel sits in the space it frees.
 const Layout = findCssClassesLazy("base", "guilds", "sidebar", "panels", "page");
+// Discord's own "NEW" divider and "new messages since" bar, so they look exactly the same.
+const DividerCss = findCssClassesLazy("divider", "isUnread", "unreadPill", "unreadPillCap", "unreadPillCapStroke");
+const BarCss = findCssClassesLazy("newMessagesBar", "barButtonMain", "barButtonAlt", "buttonWrapper", "markAsReadText", "barButtonIcon", "span");
+/** Discord's classes, or "" if Discord renamed them (then our fallback styles apply). */
+function cls<T extends object>(css: T, key: keyof T) {
+    try { return (css[key] as unknown as string) ?? ""; } catch { return ""; }
+}
 
 // The member list: hidden while the panel is open (it would squeeze the chat between two
 // sidebars), and shown again when it closes. Uses Discord's own toggle, so Discord's
@@ -159,7 +167,54 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
 
-interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; }
+interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; }
+
+/** Discord's red "NEW" divider, with its notched pill. */
+function NewDivider() {
+    return (
+        <div className={`vc-captions-newdiv ${cls(DividerCss, "divider")} ${cls(DividerCss, "isUnread")}`} role="separator" aria-label="New messages">
+            <span className={`vc-captions-newpill ${cls(DividerCss, "unreadPill")}`}>
+                <svg className={cls(DividerCss, "unreadPillCap")} width="8" height="13" viewBox="0 0 8 13" aria-hidden="true">
+                    <path className={cls(DividerCss, "unreadPillCapStroke")} stroke="currentColor" fill="transparent" d="M8.16639 0.5H9C10.933 0.5 12.5 2.067 12.5 4V9C12.5 10.933 10.933 12.5 9 12.5H8.16639C7.23921 12.5 6.34992 12.1321 5.69373 11.4771L0.707739 6.5L5.69373 1.52292C6.34992 0.86789 7.23921 0.5 8.16639 0.5Z" />
+                </svg>
+                New
+            </span>
+        </div>
+    );
+}
+
+/** "Captions started" / "Captions stopped", between wavy lines. */
+function WavyDivider({ event, t }: { event: "started" | "stopped"; t: number; }) {
+    return (
+        <div className={`vc-captions-wavy vc-captions-wavy-${event}`} role="separator">
+            <span className="vc-captions-wave" />
+            <span className="vc-captions-wavy-label" title={fullFmt.format(t)}>Captions {event} · {timeFmt.format(t)}</span>
+            <span className="vc-captions-wave" />
+        </div>
+    );
+}
+
+/** Discord's "12 new messages since 3:42 PM" bar, with Mark As Read. */
+function NewMessagesBar({ count, since, onJump }: { count: number; since: number; onJump(): void; }) {
+    const when = new Date(since).toDateString() === new Date().toDateString() ? timeFmt.format(since) : `${dayFmt.format(since)} ${timeFmt.format(since)}`;
+    const text = `${count >= 50 ? "50+" : count} new message${count === 1 ? "" : "s"} since ${when}`;
+    return (
+        <div className={`vc-captions-newbar ${cls(BarCss, "newMessagesBar")}`}>
+            <button type="button" className={`vc-captions-newbar-main ${cls(BarCss, "barButtonMain")}`} onClick={onJump} aria-label="Jump to the first new message">
+                <span className={cls(BarCss, "span")}>{text}</span>
+            </button>
+            <div className={cls(BarCss, "buttonWrapper")}>
+                <button type="button" className={`vc-captions-newbar-alt ${cls(BarCss, "barButtonAlt")}`} onClick={markAllRead}>
+                    <span className={cls(BarCss, "markAsReadText")}>Mark As Read</span>
+                    <svg className={`vc-captions-newbar-icon ${cls(BarCss, "barButtonIcon")}`} width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="currentColor" d="M12.66 21.98c.4-.03.56-.51.28-.8l-.06-.06a3 3 0 1 1 4.24-4.24l.53.52c.2.2.5.2.7 0l2.53-2.52a3 3 0 0 1 .64-.5c.14-.07.24-.2.27-.34a10 10 0 1 0-18.24 3.32c.13.19.11.44-.04.61l-2.06 2.37A1 1 0 0 0 2.2 22H12c.22 0 .44 0 .66-.02Z" />
+                        <path fill="currentColor" d="M23.7 17.7a1 1 0 0 0-1.4-1.4L18 20.58l-2.3-2.3a1 1 0 0 0-1.4 1.42l3 3a1 1 0 0 0 1.4 0l5-5Z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+    );
+}
 
 function ChannelIcon() {
     return <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.99 3.16A1 1 0 1 0 9 2.84L8.15 8H4a1 1 0 0 0 0 2h3.82l-.67 4H3a1 1 0 1 0 0 2h3.82l-.8 4.84a1 1 0 0 0 1.97.32L8.85 16h4.97l-.8 4.84a1 1 0 0 0 1.97.32l.86-5.16H20a1 1 0 1 0 0-2h-3.82l.67-4H21a1 1 0 1 0 0-2h-3.82l.8-4.84a1 1 0 1 0-1.97-.32L15.15 8h-4.97l.8-4.84ZM14.15 14l.67-4H9.85l-.67 4h4.97Z" /></svg>;
@@ -202,7 +257,7 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
 }
 
 /** Lines as chat messages: one header per person per 5 minutes, like Discord. */
-function Messages({ lines, query = "", focus = null }: { lines: Line[]; query?: string; focus?: number | null; }) {
+function Messages({ lines, query = "", focus = null, dividerKey = null }: { lines: Line[]; query?: string; focus?: number | null; dividerKey?: string | number | null; }) {
     const focusRef = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => { focusRef.current?.scrollIntoView({ block: "center" }); }, [focus, lines.length > 0]);
     let prevDay = "";
@@ -213,11 +268,21 @@ function Messages({ lines, query = "", focus = null }: { lines: Line[]; query?: 
                 const day = new Date(l.t).toDateString();
                 const newDay = day !== prevDay;
                 prevDay = day;
-                const head = !!query || newDay || !prev || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
+                const divider = dividerKey != null && l.key === dividerKey;
+                if (l.event) {
+                    return (
+                        <div key={l.key}>
+                            {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                            <WavyDivider event={l.event} t={l.t} />
+                        </div>
+                    );
+                }
+                const head = !!query || newDay || divider || !prev || !!prev.event || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
                 const focused = focus != null && l.t === focus;
                 return (
-                    <div key={l.key} ref={focused ? focusRef : undefined}>
+                    <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                        {divider && <NewDivider />}
                         <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus"].filter(Boolean).join(" ")}>
                             {head
                                 ? <Avatar name={l.name} avatar={l.avatar} />
@@ -264,8 +329,40 @@ function useStickyScroll(dep: unknown) {
     return { ref, onScroll };
 }
 
+/** Tells the read state which Live rows are on screen. */
+function useRowVisibility(scroller: { current: HTMLDivElement | null; }) {
+    const io = useRef<IntersectionObserver | null>(null);
+    const seen = useRef(new WeakSet<Element>());
+    useEffect(() => {
+        const root = scroller.current;
+        if (!root) return;
+        io.current = new IntersectionObserver(entries => {
+            for (const e of entries) {
+                const id = Number((e.target as HTMLElement).dataset.lineId);
+                if (Number.isFinite(id)) setRowVisible(id, e.isIntersecting);
+            }
+        }, { root, threshold: 0.6 });
+        return () => {
+            io.current?.disconnect();
+            io.current = null;
+            seen.current = new WeakSet();
+        };
+    }, []);
+    // After each render, watch rows that are new.
+    useLayoutEffect(() => {
+        const root = scroller.current;
+        if (!root || !io.current) return;
+        for (const el of root.querySelectorAll("[data-line-id]")) {
+            if (seen.current.has(el)) continue;
+            seen.current.add(el);
+            io.current.observe(el);
+        }
+    });
+}
+
 function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(lines: Line[] | null): void; }) {
     const store = useCaptions();
+    const read = useReadState();
     const [query, setQuery] = useState("");
     const q = query.trim().toLowerCase();
     const all = store.transcript;
@@ -274,19 +371,24 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
         [all.length, all[all.length - 1], q]
     );
     const live = [...store.speakers.values()].filter(s => s.interim);
+    // Keeps showing the newest lines; the divider and bar show what's new.
     const scroll = useStickyScroll(store.version);
-    useEffect(() => setCopy(shown.length ? shown : null), [shown]);
+    useRowVisibility(scroll.ref);
+    useEffect(() => setCopy(shown.length ? shown.filter(l => !l.event) : null), [shown]);
+    const jump = () => scroll.ref.current?.querySelector(".vc-captions-first-new")?.scrollIntoView({ block: "start", behavior: "smooth" });
 
     return (
         <>
             <div className="vc-captions-panel-search">
                 <input type="search" placeholder="Search this call" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search this call" />
             </div>
+            <div className="vc-captions-live">
+            {!q && read.unread.length > 0 && <NewMessagesBar count={read.unread.length} since={read.unread[0].t} onJump={jump} />}
             <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={scroll.onScroll}>
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
                 {!all.length && !live.length && <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>}
                 {!!all.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{query.trim()}”.</div>}
-                <Messages lines={shown} query={q} />
+                <Messages lines={shown} query={q} dividerKey={q ? null : read.divider} />
                 {!q && live.map(s => (
                     <div key={`live-${s.userId}`} className="vc-captions-msg vc-captions-msg-head vc-captions-msg-live">
                         <Avatar name={s.name} avatar={s.avatar} />
@@ -300,6 +402,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                     </div>
                 ))}
             </div>
+            </div>
         </>
     );
 }
@@ -307,6 +410,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
 /** One past call, opened from History. */
 function SessionView({ meta, focus, onBack, setCopy }: { meta: SessionMeta; focus: number | null; onBack(): void; setCopy(lines: Line[] | null): void; }) {
     const [lines, setLines] = useState<Line[] | null>(null);
+    const [divider, setDivider] = useState<string | number | null>(null);
     const [error, setError] = useState("");
     useEffect(() => {
         let gone = false;
@@ -314,9 +418,21 @@ function SessionView({ meta, focus, onBack, setCopy }: { meta: SessionMeta; focu
             r => {
                 if (gone) return;
                 const avatars = r.meta.avatars ?? {};
-                const out = r.lines.map((l, i) => ({ ...l, key: i, avatar: avatars[l.userId] ?? null }));
+                const out: Line[] = r.lines.map((l, i) => ({
+                    ...l,
+                    key: i,
+                    name: l.name ?? "",
+                    text: l.text ?? "",
+                    userId: l.userId ?? "",
+                    avatar: l.userId ? avatars[l.userId] ?? null : null,
+                    message: l.message ? { ...l.message, content: l.text ?? "" } : undefined,
+                }));
                 setLines(out);
-                setCopy(out.length ? out : null);
+                // Where you'd read up to: Discord's NEW divider before the first line after it.
+                const readUpTo = (r.meta as { readUpTo?: number; }).readUpTo;
+                setDivider(readUpTo ? out.find(l => !l.event && l.t > readUpTo)?.key ?? null : null);
+                const content = out.filter(l => !l.event);
+                setCopy(content.length ? content : null);
             },
             e => !gone && setError(e.message)
         );
@@ -337,7 +453,7 @@ function SessionView({ meta, focus, onBack, setCopy }: { meta: SessionMeta; focu
                 {error && <div className="vc-captions-panel-empty">{error}</div>}
                 {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
                 {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
-                {lines && <Messages lines={lines} focus={focus} />}
+                {lines && <Messages lines={lines} focus={focus} dividerKey={divider} />}
             </div>
         </>
     );
@@ -384,7 +500,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
                                 setOpened({ meta, focus: h.t });
                             }}>
                                 <small>{h.title} · {dayLabel(h.t)}, {timeFmt.format(h.t)}</small>
-                                <span><b>{highlight(h.name, q)}</b> {highlight(h.text, q)}</span>
+                                <span><b>{highlight(h.name ?? "", q)}</b> {highlight(h.text ?? "", q)}</span>
                             </button>
                         ))}
                     </>
@@ -423,6 +539,8 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     const { tab: current } = usePanel();
     useDocked();
     useMembersHidden();
+    useEffect(() => { setPanelLive(current === "live"); }, [current]);
+    useEffect(() => () => setPanelLive(false, true), []);
     const [copyLines, setCopy] = useState<Line[] | null>(null);
 
     useEffect(() => {
@@ -432,7 +550,7 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     }, []);
 
     return (
-        <aside className="vc-captions-panel" aria-label="VoiceCaptions">
+        <aside className="vc-captions-panel" aria-label="Captions">
             <header className="vc-captions-panel-head">
                 <TranscriptIcon />
                 <div className="vc-captions-tabs" role="tablist">
@@ -455,17 +573,34 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     );
 }
 
-/** The title bar button: opens and closes the panel. */
-function TranscriptButtonInner({ onOpenSettings, visible }: { onOpenSettings(): void; visible: boolean; }) {
+/** The title bar button's icon: green while you're in a call, with a red dot for unread. */
+function CaptionsIcon({ inCall, unread }: { inCall: boolean; unread: boolean; }) {
+    return (
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" className={inCall ? "vc-captions-icon-live" : undefined}>
+            <mask id="vc-captions-dot-mask">
+                <rect width="24" height="24" fill="white" />
+                {unread && <circle cx="19" cy="5" r="6" fill="black" />}
+            </mask>
+            <path mask="url(#vc-captions-dot-mask)" fill="currentColor" d="M4 4h16a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1H4Zm2 4.5A2.5 2.5 0 0 1 8.5 8h1a1 1 0 0 1 0 2h-1a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 .5.5h1a1 1 0 1 1 0 2h-1A2.5 2.5 0 0 1 6 13.5v-3Zm7 0A2.5 2.5 0 0 1 15.5 8h1a1 1 0 1 1 0 2h-1a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 .5.5h1a1 1 0 1 1 0 2h-1a2.5 2.5 0 0 1-2.5-2.5v-3Z" />
+            {unread && <circle cx="19" cy="5" r="4" className="vc-captions-icon-dot" />}
+        </svg>
+    );
+}
+
+/** The title bar button ("Captions"): opens and closes the panel. */
+function TranscriptButtonInner({ onOpenSettings, visible, inCall = false }: { onOpenSettings(): void; visible: boolean; inCall?: boolean; }) {
     const { open: isOpen } = usePanel();
+    const read = useReadState();
     if (!visible && !isOpen) return null;
+    const unread = read.unread.length > 0 && !read.attending;
     return (
         <>
             <HeaderBarIcon
                 className="vc-captions-header-btn"
                 onClick={() => setPanelOpen(!isOpen)}
-                tooltip={isOpen ? "Hide VoiceCaptions" : "VoiceCaptions"}
-                icon={TranscriptIcon}
+                tooltip={isOpen ? "Hide captions" : unread ? `Captions: ${read.unread.length} new` : "Captions"}
+                aria-label="Captions"
+                icon={() => <CaptionsIcon inCall={inCall} unread={unread} />}
                 selected={isOpen}
             />
             {isOpen && ReactDOM.createPortal(

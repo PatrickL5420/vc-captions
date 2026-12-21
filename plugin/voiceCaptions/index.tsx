@@ -29,6 +29,7 @@ import { actions, AppSettingsPanel } from "./appui";
 import { captions, Who } from "./captions";
 import { channelContextMenu, configureWatch, onMessageCreate, WatchedChannels } from "./messages";
 import { CaptionOverlay } from "./overlay";
+import { configureRead, resetRead, startReadTracking, stopReadTracking } from "./readstate";
 import { configureInline, onTilesChanged, TileCaption } from "./inline";
 import { configurePanel, restoreMembers, setPanelOpen, TranscriptButton } from "./panel";
 import { PLUGIN_VERSION } from "./version";
@@ -111,6 +112,11 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Show captions on each person's tile in the call view (the floating box hides while tiles are on screen)",
         default: true,
+    },
+    showCaptionBox: {
+        type: OptionType.BOOLEAN,
+        description: "Show the floating caption box over Discord (the Captions panel and call tiles have the captions too)",
+        default: false,
     },
     position: {
         type: OptionType.SELECT,
@@ -369,13 +375,24 @@ function scan() {
 
     if (!inCall && !testingMic) captions.clearLive();
     if (micTestUntil && !testingMic) finishMicTest(inCall);
-    // A new call starts a new transcript.
+    // The Live tab starts over for a new call, but not for the channel you left less than
+    // 10 minutes ago (the app keeps that in the same session too).
     const callId = SelectedChannelStore.getVoiceChannelId() ?? null;
-    if (callId && callId !== lastCallId) {
-        captions.clearTranscript();
-        whoCache.clear();
+    if (callId !== lastCallId) {
+        if (lastCallId) { leftCallId = lastCallId; leftAt = Date.now(); }
+        if (callId && !(callId === leftCallId && Date.now() - leftAt < MERGE_MS)) {
+            captions.clearTranscript();
+            resetRead();
+            whoCache.clear();
+        }
+        lastCallId = callId;
     }
-    if (callId) lastCallId = callId;
+    // "Captions started" / "Captions stopped" dividers: captions on while you're in a call.
+    const recording = !!callId && captionsOn;
+    if (recording !== segmentOpen) {
+        segmentOpen = recording;
+        captions.event(recording ? "started" : "stopped");
+    }
     checkNotRunning(inCall);
     if (ctx?.state === "suspended" && taps.size) void ctx.resume();
 }
@@ -518,6 +535,10 @@ let pluginCheckTimer: ReturnType<typeof setInterval> | undefined;
 /* Telling you when the app isn't running, once per Discord session, while you're in a call. */
 
 let lastCallId: string | null = null;
+let leftCallId: string | null = null;
+let leftAt = 0;
+let segmentOpen = false;
+const MERGE_MS = 10 * 60_000;
 let lastAppError = "";
 let notRunningSince = 0;
 let notifiedNotRunning = false;
@@ -615,7 +636,7 @@ function TitleBarButton() {
     const { titleBarButton } = settings.use(["titleBarButton"]);
     const inCall = useStateFromStores([SelectedChannelStore], () => !!SelectedChannelStore.getVoiceChannelId());
     useApp();
-    return <TranscriptButton onOpenSettings={openSettings} visible={titleBarButton || inCall} />;
+    return <TranscriptButton onOpenSettings={openSettings} visible={titleBarButton || inCall} inCall={inCall} />;
 }
 
 export default definePlugin({
@@ -700,6 +721,7 @@ export default definePlugin({
             maxSpeakers: settings.store.maxSpeakers,
             lingerSeconds: settings.store.lingerSeconds,
             showInterim: settings.store.showInterim,
+            enabled: settings.store.showCaptionBox,
         }));
         configureInline({
             linger: () => settings.store.lingerSeconds * 1000,
@@ -712,7 +734,14 @@ export default definePlugin({
             setWatched: ids => { settings.store.watchedChannels = ids; },
             includeCallChat: () => settings.store.includeCallChat,
             who,
+            // Saved with the call's session by the app, while captions are recording.
+            save: line => { if (getApp().authed) void Native.request("add-message", line); },
         });
+        configureRead({
+            myId: () => UserStore.getCurrentUser()?.id ?? null,
+            reportRead: t => { if (getApp().authed) void Native.request("mark-read", { t }); },
+        });
+        startReadTracking();
         configurePanel({
             hidMembers: () => settings.store.hidMembers,
             setHidMembers: v => { settings.store.hidMembers = v; },
@@ -739,6 +768,8 @@ export default definePlugin({
         clearInterval(scanTimer);
         clearInterval(drainTimer);
         clearInterval(noticeTimer);
+        stopReadTracking();
+        segmentOpen = false;
         clearInterval(pluginCheckTimer);
         micTestUntil = 0;
         setConnected(false);

@@ -16,6 +16,8 @@ interface WatchConfig {
     setWatched(ids: string): void;
     includeCallChat(): boolean;
     who(userId: string, guildId: string | null): Who;
+    /** Hands a shown message to the app, to save with the call's session. */
+    save(line: { at: number; userId: string; name: string; text: string; avatar: string | null; message: ChatMessage; }): void;
 }
 
 let config: WatchConfig | null = null;
@@ -83,7 +85,9 @@ export function onMessageCreate(action: { channelId?: string; guildId?: string; 
     const guildId = action.guildId ?? m.guild_id ?? ChannelStore.getChannel(channelId)?.guild_id ?? null;
     const message: ChatMessage = { id: m.id, channelId, guildId, channelName: channelLabel(channelId), content, attachments };
     const at = m.timestamp ? Date.parse(m.timestamp) || Date.now() : Date.now();
-    captions.chatMessage(m.author.id, config.who(m.author.id, guildId), message, at);
+    const who = config.who(m.author.id, guildId);
+    captions.chatMessage(m.author.id, who, message, at);
+    config.save({ at, userId: m.author.id, name: who.name, text: content, avatar: who.avatar, message });
 }
 
 /** Right-click a text channel: "Show in VoiceCaptions". */

@@ -40,6 +40,8 @@ export interface TranscriptLine {
     id: number;
     /** Set for a chat message (then text is its content, for search and copy). */
     message?: ChatMessage;
+    /** Set for a "captions started/stopped" divider (then there's no speaker). */
+    event?: "started" | "stopped";
     t: number;
     userId: string;
     name: string;
@@ -125,6 +127,15 @@ class CaptionStore {
         if (this.transcript.some(l => l.message?.id === message.id)) return;
         this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: message.content, message });
         if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
+        this.changed();
+    }
+
+    /** Captions turned on or off (or you joined or left the call with them on). */
+    event(event: "started" | "stopped", at = Date.now()) {
+        const last = this.transcript.at(-1);
+        if (!last && event === "stopped") return;
+        if (last?.event === event) return;
+        this.transcript.push({ id: ++this.lineId, t: at, userId: "", name: "", color: null, avatar: null, text: "", event });
         this.changed();
     }
 

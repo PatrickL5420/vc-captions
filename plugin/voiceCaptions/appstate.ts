@@ -60,7 +60,16 @@ export interface SessionMeta {
     avatars?: Record<string, string>;
 }
 
-export interface SessionLine { t: number; userId: string; name: string; text: string; }
+export interface SessionLine {
+    t: number;
+    userId?: string;
+    name?: string;
+    text?: string;
+    /** A chat message saved with the session. */
+    message?: { id: string; channelId: string; guildId: string | null; channelName: string; attachments: { name: string; url: string; image: boolean; }[]; };
+    /** A "captions started/stopped" marker. */
+    event?: "started" | "stopped";
+}
 export interface SearchHit extends SessionLine { session: string; title: string; start: number; }
 
 export interface EngineState { state: "stopped" | "starting" | "running" | "error"; error: string; engine: string | null; }
