@@ -761,7 +761,8 @@ html:not(.vc-captions-docked) .vc-captions-panel {
 
 .vc-captions-seg {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
     gap: 0.25rem;
     padding: 0.25rem;
     border-radius: var(--radius-md, 8px);

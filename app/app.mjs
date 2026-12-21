@@ -27,7 +27,7 @@ import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUA
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
-import { recap } from "./core/recap.mjs";
+import { PROVIDERS, recap } from "./core/recap.mjs";
 import { PRESENCE_TEXT } from "./core/sessions.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
@@ -166,8 +166,9 @@ async function runRecap(msg) {
         lines.push({ t: Number.isFinite(l?.t) ? l.t : Date.now(), name: str(l?.name, 100) || "Someone", text, channel: l?.channel ? str(l.channel, 100) : null });
     });
     const started = Date.now();
-    const out = await recap(lines, { key: settings.groqKey });
-    log(`Recap of ${lines.length} lines by ${out.model} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    const provider = settings.recapProvider;
+    const out = await recap(lines, { provider, key: settings[`${provider}Key`] });
+    log(`Recap of ${lines.length} lines by ${PROVIDERS[provider]?.name ?? provider} ${out.model} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     // The bullets' line numbers point into what was sent: give them back as the plugin's indexes.
     return { ...out, bullets: out.bullets.map(b => ({ text: b.text, lines: b.lines.map(i => sent[i]) })) };
 }
@@ -283,11 +284,14 @@ function updateTray() {
 
 function publicSettings() {
     // API keys never leave the app: the plugin only learns whether one is saved.
-    const { deepgramKey, groqKey, ...rest } = settings;
+    const { deepgramKey, groqKey, cerebrasKey, geminiKey, ...rest } = settings;
+    const recapKeys = Object.fromEntries(Object.keys(PROVIDERS).map(id => [id, settings[`${id}Key`] ? settings[`${id}Key`].slice(-4) : ""]));
     return {
         ...rest,
         hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "",
-        hasRecapKey: !!groqKey, recapKeyHint: groqKey ? groqKey.slice(-4) : "",
+        // For each Recap service: the last four characters of its key, or "" for none.
+        recapKeys,
+        hasRecapKey: !!recapKeys[settings.recapProvider], recapKeyHint: recapKeys[settings.recapProvider] ?? "",
     };
 }
 
@@ -503,7 +507,12 @@ async function handleCommand(msg) {
             const changes = msg.settings ?? {};
             const next = { ...settings, ...changes };
             if (!changes.deepgramKey) next.deepgramKey = msg.clearKey ? "" : settings.deepgramKey;
-            if (!changes.groqKey) next.groqKey = msg.clearRecapKey ? "" : settings.groqKey;
+            // Keys are only replaced by a new one, or removed when asked (clearRecapKey: the service).
+            for (const id of Object.keys(PROVIDERS)) {
+                const field = `${id}Key`;
+                if (!changes[field]) next[field] = msg.clearRecapKey === id || (msg.clearRecapKey === true && id === settings.recapProvider) ? "" : settings[field];
+            }
+            if (!PROVIDERS[next.recapProvider]) next.recapProvider = settings.recapProvider;
             const oldPort = settings.port;
             const old = { punctuation: settings.punctuation, accurateFinals: settings.accurateFinals };
             settings = { ...DEFAULTS, ...saveSettings(next) };

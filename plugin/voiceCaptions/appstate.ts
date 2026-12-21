@@ -19,7 +19,10 @@ export interface AppSettings {
     port: number;
     hasKey: boolean;
     keyHint: string;
-    /** A Groq key for Recap is saved in the app (the key itself never comes here). */
+    /** Recap's service, and for each service the last four characters of its key ("" for none).
+     * The keys themselves never come here. */
+    recapProvider?: "groq" | "cerebras" | "gemini";
+    recapKeys?: Record<string, string>;
     hasRecapKey?: boolean;
     recapKeyHint?: string;
 }

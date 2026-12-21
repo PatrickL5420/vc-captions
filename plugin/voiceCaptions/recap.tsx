@@ -71,7 +71,7 @@ function SparkIcon() {
 
 /** The recap: its points (click one to go to where it was said), with Copy, Again and ✕. */
 export function RecapCard({ state, onJump, onRetry, onClose, onOpenSettings }: { state: RecapState; onJump(key: string | number): void; onRetry(): void; onClose(): void; onOpenSettings?(): void; }) {
-    const needsKey = state.status === "error" && /Groq API key|refused the API key/.test(state.error);
+    const needsKey = state.status === "error" && /API key/.test(state.error);
     return (
         <div className="vc-captions-recap" role="region" aria-label="Recap" aria-busy={state.status === "loading"}>
             <div className="vc-captions-recap-head">

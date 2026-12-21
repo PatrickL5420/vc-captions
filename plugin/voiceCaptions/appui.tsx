@@ -145,7 +145,7 @@ function ExtraDownload({ kind }: { kind: AppModel["kind"]; }) {
 }
 
 /** An API key saved in the app: only whether it's there and its last four characters come back. */
-function KeyField({ field, clearFlag, hasKey, hint, placeholder, help }: { field: string; clearFlag: string; hasKey: boolean; hint: string; placeholder: string; help: string; }) {
+function KeyField({ field, clearFlag, clearValue = true, hasKey, hint, placeholder, help }: { field: string; clearFlag: string; clearValue?: string | boolean; hasKey: boolean; hint: string; placeholder: string; help: string; }) {
     const [key, setKey] = useState("");
     const [editing, setEditing] = useState(!hasKey);
     if (hasKey && !editing) {
@@ -154,7 +154,7 @@ function KeyField({ field, clearFlag, hasKey, hint, placeholder, help }: { field
                 <span className="vc-captions-row-text"><span>API key</span><small>Saved in the VoiceCaptions app, ending in {hint}</small></span>
                 <span className="vc-captions-actions">
                     <button type="button" className="vc-captions-btn small" onClick={() => setEditing(true)}>Replace</button>
-                    <button type="button" className="vc-captions-btn small danger" onClick={() => void save({}, { [clearFlag]: true })}>Remove</button>
+                    <button type="button" className="vc-captions-btn small danger" onClick={() => void save({}, { [clearFlag]: clearValue })}>Remove</button>
                 </span>
             </div>
         );
@@ -180,10 +180,32 @@ function DeepgramKey() {
         help="Get one with free credit at console.deepgram.com. It's stored by the app on this PC, not in Discord." />;
 }
 
-function RecapKey() {
+/* Recap's services: where to get a free key, and what to know about each. */
+const RECAP_SERVICES = {
+    groq: { name: "Groq", site: "console.groq.com", note: "Fast. Doesn't keep what you send by default. Free: about 100 recaps a day." },
+    cerebras: { name: "Cerebras", site: "cloud.cerebras.ai", note: "Very fast, but not free for long: $5 of trial credit that needs a card and lasts 30 days, then pay as you go." },
+    gemini: { name: "Gemini", site: "aistudio.google.com", note: "Free, and Google's newest small model writes good recaps, but on the free plan Google may use what you send to improve its products." },
+} as const;
+
+function RecapService() {
     const s = useApp().settings!;
-    return <KeyField field="groqKey" clearFlag="clearRecapKey" hasKey={!!s.hasRecapKey} hint={s.recapKeyHint ?? ""} placeholder="Paste a Groq API key"
-        help="Free: sign in at console.groq.com and create an API key. It's stored by the app on this PC, not in Discord." />;
+    const id = s.recapProvider ?? "groq";
+    const service = RECAP_SERVICES[id];
+    const hint = s.recapKeys?.[id] ?? (id === "groq" ? s.recapKeyHint ?? "" : "");
+    return (
+        <>
+            <div className="vc-captions-seg" role="radiogroup" aria-label="Recap service">
+                {(Object.keys(RECAP_SERVICES) as (keyof typeof RECAP_SERVICES)[]).map(k => (
+                    <button key={k} type="button" role="radio" aria-checked={id === k} className={id === k ? "on" : ""} onClick={() => void save({ recapProvider: k })}>
+                        {RECAP_SERVICES[k].name}
+                    </button>
+                ))}
+            </div>
+            <p className="vc-captions-note">{service.note}</p>
+            <KeyField key={id} field={`${id}Key`} clearFlag="clearRecapKey" clearValue={id} hasKey={!!hint} hint={hint} placeholder={`Paste a ${service.name} API key`}
+                help={`Free: sign in at ${service.site} and create an API key. It's stored by the app on this PC, not in Discord.`} />
+        </>
+    );
 }
 
 function UpdateRow() {
@@ -254,8 +276,8 @@ export function AppSettingsPanel() {
                 </>}
 
             <h3>Recap</h3>
-            <p className="vc-captions-note">Recap writes a few short points about what you missed: click Recap on the "new messages" bar, or select some lines and click Recap. It uses a free model on Groq, so the lines you recap are sent to Groq's servers.</p>
-            <RecapKey />
+            <p className="vc-captions-note">Recap writes a few short points about what you missed: click Recap on the "new messages" bar, or select some lines and click Recap. It uses a free cloud model, so the lines you recap are sent to the service you choose.</p>
+            <RecapService />
 
             <h3>Sessions</h3>
             <Toggle label="Save sessions" note="Keeps each call's transcript on this PC, for the History tab." checked={s.saveSessions} onChange={v => void save({ saveSessions: v })} />

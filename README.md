@@ -108,7 +108,15 @@ Recap writes a few short points about part of a call, only when you ask:
 - **Some lines:** select text across the lines you want, then click the **Recap** button that appears over the selection.
 - **A saved call:** **Recap** at the top of the call in History.
 
-Click a point to go to where it was said. It uses a free model on Groq (`gpt-oss-120b`, or `gpt-oss-20b` when that's busy), so the lines you recap are sent to Groq; Groq says it doesn't keep what's sent by default. To set it up, sign in at console.groq.com, create an API key, and paste it under **Recap** in VoiceCaptions' settings. The key stays in the app on your PC, like the Deepgram key. Groq's free plan allows about 10 recaps a minute and 100 a day; a long catch-up only sends the newest few thousand words.
+Click a point to go to where it was said. Recap uses a cloud model, so the lines you recap are sent to the service you pick under **Recap** in VoiceCaptions' settings. Each has its own key, which stays in the app on your PC, like the Deepgram key:
+
+| Service | Model | Cost | What happens to what you send | Get a key |
+|---|---|---|---|---|
+| **Groq** (default) | `gpt-oss-120b`, or `gpt-oss-20b` when busy | Free: about 10 recaps a minute, 100 a day | Not kept by default | console.groq.com |
+| **Google Gemini** | `gemini-helium`, then 3.5 / 2.5 Flash-Lite | Free | On the free plan, may be used to improve Google's products | aistudio.google.com |
+| **Cerebras** | `gpt-oss-120b` | $5 trial credit (needs a card, lasts 30 days), then pay as you go | See Cerebras' policies | cloud.cerebras.ai |
+
+(Checked December 2026; these change.) A long catch-up only sends the newest few thousand words.
 
 ### Settings in Discord
 

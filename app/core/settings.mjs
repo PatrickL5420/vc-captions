@@ -10,7 +10,11 @@ export const DEFAULTS = {
     engine: "local", // "local" (sherpa-onnx) or "deepgram"
     model: "standard",
     deepgramKey: "",
-    groqKey: "", // for Recap (summaries written by a model on Groq's free tier)
+    // Recap: which free cloud service writes the summaries, and a key for each.
+    recapProvider: "groq", // "groq", "cerebras" or "gemini"
+    groqKey: "",
+    cerebrasKey: "",
+    geminiKey: "",
     language: "en",
     port: 7317,
     saveSessions: true,
