@@ -18,6 +18,7 @@ import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
+import { jumpToLine, RecapCard, SelectionRecap, useRecap } from "./recap";
 
 // The same title bar button Vencord's own toolbox uses.
 const HeaderBarIcon = findComponentByCodeLazy(".HEADER_BAR_BADGE_BOTTOM,", 'position:"bottom"');
@@ -247,7 +248,7 @@ function PresenceLine({ l, mark, focused }: { l: Line; mark: string; focused: bo
 }
 
 /** Discord's "12 new messages since 3:42 PM" bar, with Mark As Read. */
-function NewMessagesBar({ count, since, onJump }: { count: number; since: number; onJump(): void; }) {
+function NewMessagesBar({ count, since, onJump, onRecap }: { count: number; since: number; onJump(): void; onRecap(): void; }) {
     const when = new Date(since).toDateString() === new Date().toDateString() ? timeFmt.format(since) : `${dayFmt.format(since)} ${timeFmt.format(since)}`;
     const text = `${count >= 50 ? "50+" : count} new message${count === 1 ? "" : "s"} since ${when}`;
     return (
@@ -256,6 +257,9 @@ function NewMessagesBar({ count, since, onJump }: { count: number; since: number
                 <span className={cls(BarCss, "span")}>{text}</span>
             </button>
             <div className={cls(BarCss, "buttonWrapper")}>
+                <button type="button" className={`vc-captions-newbar-recap ${cls(BarCss, "barButtonAlt")}`} onClick={onRecap} title="A few short points about what you missed">
+                    <span className={cls(BarCss, "markAsReadText")}>Recap</span>
+                </button>
                 <button type="button" className={`vc-captions-newbar-alt ${cls(BarCss, "barButtonAlt")}`} onClick={markAllRead}>
                     <span className={cls(BarCss, "markAsReadText")}>Mark As Read</span>
                     <svg className={`vc-captions-newbar-icon ${cls(BarCss, "barButtonIcon")}`} width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
@@ -462,6 +466,14 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
     useRowVisibility(scroll.ref);
     useEffect(() => setCopy(shown.length ? shown.filter(l => !l.event) : null), [shown]);
     const jump = () => scroll.ref.current?.querySelector(".vc-captions-first-new")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    // Recap: what's new (from the NEW divider down), or lines you select.
+    const recap = useRecap();
+    const catchUp = () => {
+        const from = shown.findIndex(l => l.key === read.divider);
+        const lines = from >= 0 ? shown.slice(from) : shown.filter(l => read.unread.some(u => u.id === l.key));
+        recap.start(lines, `${read.unread.length >= 50 ? "50+" : read.unread.length} new message${read.unread.length === 1 ? "" : "s"}`);
+    };
+    const barShown = !q && read.unread.length > 0;
 
     return (
         <>
@@ -469,7 +481,13 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                 <input type="search" placeholder="Search this call" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search this call" />
             </div>
             <div className="vc-captions-live">
-            {!q && read.unread.length > 0 && <NewMessagesBar count={read.unread.length} since={read.unread[0].t} onJump={jump} />}
+            {barShown && <NewMessagesBar count={read.unread.length} since={read.unread[0].t} onJump={jump} onRecap={catchUp} />}
+            {recap.state && (
+                <div className={`vc-captions-recap-float${barShown ? " vc-captions-recap-below-bar" : ""}`}>
+                    <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onClose={recap.close} onOpenSettings={onOpenSettings} />
+                </div>
+            )}
+            <SelectionRecap scroller={scroll.ref} lines={shown} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
             <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={scroll.onScroll}>
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
                 {!all.length && !live.length && <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>}
@@ -494,8 +512,11 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
 }
 
 /** One past call, opened from History. */
-function SessionView({ meta, focus, query = "", onBack, setCopy }: { meta: SessionMeta; focus: number | null; query?: string; onBack(): void; setCopy(lines: Line[] | null): void; }) {
+function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings }: { meta: SessionMeta; focus: number | null; query?: string; onBack(): void; setCopy(lines: Line[] | null): void; onOpenSettings(): void; }) {
     const [lines, setLines] = useState<Line[] | null>(null);
+    const scroller = useRef<HTMLDivElement>(null);
+    // Recap: the whole call, or lines you select.
+    const recap = useRecap();
     // Find in this call: every match highlighted, one at a time shown and scrolled to.
     const [find, setFind] = useState(query);
     const [current, setCurrent] = useState(0);
@@ -552,6 +573,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy }: { meta: Sessi
                     <span>{meta.title}</span>
                     <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
                 </div>
+                <button type="button" className="vc-captions-btn small" title="A few short points about this call" disabled={!lines?.length} onClick={() => lines && recap.start(lines, "the whole call")}>Recap</button>
                 <button type="button" className="vc-captions-btn small" title="Show this call's files" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}>Folder</button>
             </div>
             <div className="vc-captions-panel-search vc-captions-find">
@@ -564,11 +586,19 @@ function SessionView({ meta, focus, query = "", onBack, setCopy }: { meta: Sessi
                     <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16.4 4.7 9.1a1 1 0 0 1 1.4-1.4l5.9 5.9 5.9-5.9a1 1 0 0 1 1.4 1.4L12 16.4Z" /></svg>
                 </button>
             </div>
-            <div className="vc-captions-panel-scroller">
-                {error && <div className="vc-captions-panel-empty">{error}</div>}
-                {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
-                {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
-                {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} />}
+            <div className="vc-captions-live">
+                {recap.state && (
+                    <div className="vc-captions-recap-float">
+                        <RecapCard state={recap.state} onJump={k => jumpToLine(scroller.current, k)} onRetry={recap.retry} onClose={recap.close} onOpenSettings={onOpenSettings} />
+                    </div>
+                )}
+                {lines && <SelectionRecap scroller={scroller} lines={lines} onRecap={picked => recap.start(picked, `${picked.length} selected line${picked.length === 1 ? "" : "s"}`)} />}
+                <div className="vc-captions-panel-scroller" ref={scroller}>
+                    {error && <div className="vc-captions-panel-empty">{error}</div>}
+                    {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
+                    {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
+                    {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} />}
+                </div>
             </div>
         </>
     );
@@ -594,7 +624,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
     if (!app.authed) {
         return <div className="vc-captions-panel-scroller"><div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div></div>;
     }
-    if (opened) return <SessionView meta={opened.meta} focus={opened.focus} query={opened.query} onBack={() => setOpened(null)} setCopy={setCopy} />;
+    if (opened) return <SessionView meta={opened.meta} focus={opened.focus} query={opened.query} onBack={() => setOpened(null)} setCopy={setCopy} onOpenSettings={onOpenSettings} />;
 
     const sessions = app.sessions;
     const byId = new Map(sessions.map(s => [s.id, s]));

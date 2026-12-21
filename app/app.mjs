@@ -27,6 +27,7 @@ import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUA
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
+import { recap } from "./core/recap.mjs";
 import { PRESENCE_TEXT } from "./core/sessions.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
@@ -153,6 +154,24 @@ function notePluginVersion(v) {
 const str = (v, max) => String(v ?? "").slice(0, max);
 const snowflake = v => /^\d{1,20}$/.test(String(v ?? "")) ? String(v) : null;
 
+/** Recap: a few bullet points about lines the plugin sends ({ lines: [{ t, name, text, channel? }] }). */
+async function runRecap(msg) {
+    if (!Array.isArray(msg.lines)) throw new Error("Bad recap request");
+    const sent = []; // index in msg.lines of each line sent
+    const lines = [];
+    msg.lines.forEach((l, i) => {
+        const text = str(l?.text, 4000);
+        if (!text.trim() || i < msg.lines.length - 2000) return;
+        sent.push(i);
+        lines.push({ t: Number.isFinite(l?.t) ? l.t : Date.now(), name: str(l?.name, 100) || "Someone", text, channel: l?.channel ? str(l.channel, 100) : null });
+    });
+    const started = Date.now();
+    const out = await recap(lines, { key: settings.groqKey });
+    log(`Recap of ${lines.length} lines by ${out.model} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    // The bullets' line numbers point into what was sent: give them back as the plugin's indexes.
+    return { ...out, bullets: out.bullets.map(b => ({ text: b.text, lines: b.lines.map(i => sent[i]) })) };
+}
+
 /** Someone joined, left, muted, started streaming... in the call, from the plugin, checked before it's written to disk. */
 function presenceLine(m) {
     const userId = snowflake(m.userId);
@@ -210,6 +229,7 @@ async function handlePluginRequest(request) {
         case "check-update": await checkUpdate(); return updateState();
         case "add-message": return recorder.addMessage(chatLine(msg));
         case "add-presence": return recorder.addPresence(presenceLine(msg));
+        case "recap": return runRecap(msg);
         case "adopt-vesktop": {
             // A plugin set up by hand: let the app keep it up to date from now on. setup.mjs
             // closes Vesktop, points it at the app's plugin build and starts it again, so it
@@ -262,8 +282,13 @@ function updateTray() {
 }
 
 function publicSettings() {
-    const { deepgramKey, ...rest } = settings;
-    return { ...rest, hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "" };
+    // API keys never leave the app: the plugin only learns whether one is saved.
+    const { deepgramKey, groqKey, ...rest } = settings;
+    return {
+        ...rest,
+        hasKey: !!deepgramKey, keyHint: deepgramKey ? deepgramKey.slice(-4) : "",
+        hasRecapKey: !!groqKey, recapKeyHint: groqKey ? groqKey.slice(-4) : "",
+    };
 }
 
 /** Speech models first, then the extras (kind tells them apart). */
@@ -478,6 +503,7 @@ async function handleCommand(msg) {
             const changes = msg.settings ?? {};
             const next = { ...settings, ...changes };
             if (!changes.deepgramKey) next.deepgramKey = msg.clearKey ? "" : settings.deepgramKey;
+            if (!changes.groqKey) next.groqKey = msg.clearRecapKey ? "" : settings.groqKey;
             const oldPort = settings.port;
             const old = { punctuation: settings.punctuation, accurateFinals: settings.accurateFinals };
             settings = { ...DEFAULTS, ...saveSettings(next) };

@@ -18,7 +18,9 @@
 //           build), "add-message" (a chat message shown in the Live tab,
 //           saved with the session while captions record), "add-presence" ({ at, userId,
 //           name, avatar, presence: "joined"|"left", self }: someone joined or left the
-//           call, saved with its session), "mark-read" ({ t }: read up to)
+//           call, saved with its session), "recap" ({ lines: [{ t, name, text, channel? }] }:
+//           a few bullet points by a model on Groq, answered with { bullets: [{ text,
+//           lines: [indexes] }], model, skipped }), "mark-read" ({ t }: read up to)
 //
 // App -> plugin, newline-delimited JSON:
 //   { type: "caption", userId, text, final }

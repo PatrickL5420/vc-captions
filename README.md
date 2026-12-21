@@ -100,6 +100,16 @@ Like a Discord channel, the Live tab keeps track of what you've read. A line cou
 
 The Live tab keeps scrolling to the newest line either way. Lines you missed get Discord's red **NEW** divider above them and the blue "12 new messages since 3:42 PM" bar at the top (click it to jump there, or **Mark As Read**). While the panel is closed or you're elsewhere, the **Captions** button shows a red dot. Your read position is saved with the session, and History shows the same divider where you stopped reading.
 
+### Recap
+
+Recap writes a few short points about part of a call, only when you ask:
+
+- **What you missed:** click **Recap** on the "new messages" bar. It covers everything from the NEW divider down, and doesn't mark anything as read.
+- **Some lines:** select text across the lines you want, then click the **Recap** button that appears over the selection.
+- **A saved call:** **Recap** at the top of the call in History.
+
+Click a point to go to where it was said. It uses a free model on Groq (`gpt-oss-120b`, or `gpt-oss-20b` when that's busy), so the lines you recap are sent to Groq; Groq says it doesn't keep what's sent by default. To set it up, sign in at console.groq.com, create an API key, and paste it under **Recap** in VoiceCaptions' settings. The key stays in the app on your PC, like the Deepgram key. Groq's free plan allows about 10 recaps a minute and 100 a day; a long catch-up only sends the newest few thousand words.
+
 ### Settings in Discord
 
 VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app's settings: This PC or Deepgram, models with download progress, Punctuation, Accurate finals, the Deepgram key, Save sessions, captions on when the app starts, updates, **Test microphone**, **Open log folder** and **Copy diagnostics**. They need app 0.6 or newer; the plugin connects to it with a key the app keeps in its data folder, so other programs can't change your settings.

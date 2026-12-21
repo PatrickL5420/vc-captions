@@ -144,17 +144,17 @@ function ExtraDownload({ kind }: { kind: AppModel["kind"]; }) {
     return <Progress d={m.download} sizeMB={m.downloadMB} label={`Downloading ${m.name}`} />;
 }
 
-function DeepgramKey() {
-    const s = useApp().settings!;
+/** An API key saved in the app: only whether it's there and its last four characters come back. */
+function KeyField({ field, clearFlag, hasKey, hint, placeholder, help }: { field: string; clearFlag: string; hasKey: boolean; hint: string; placeholder: string; help: string; }) {
     const [key, setKey] = useState("");
-    const [editing, setEditing] = useState(!s.hasKey);
-    if (s.hasKey && !editing) {
+    const [editing, setEditing] = useState(!hasKey);
+    if (hasKey && !editing) {
         return (
             <div className="vc-captions-row">
-                <span className="vc-captions-row-text"><span>API key</span><small>Saved in the VoiceCaptions app, ending in {s.keyHint}</small></span>
+                <span className="vc-captions-row-text"><span>API key</span><small>Saved in the VoiceCaptions app, ending in {hint}</small></span>
                 <span className="vc-captions-actions">
                     <button type="button" className="vc-captions-btn small" onClick={() => setEditing(true)}>Replace</button>
-                    <button type="button" className="vc-captions-btn small danger" onClick={() => void save({}, { clearKey: true })}>Remove</button>
+                    <button type="button" className="vc-captions-btn small danger" onClick={() => void save({}, { [clearFlag]: true })}>Remove</button>
                 </span>
             </div>
         );
@@ -163,15 +163,27 @@ function DeepgramKey() {
         <form className="vc-captions-key" onSubmit={async e => {
             e.preventDefault();
             if (!key.trim()) return;
-            const ok = await save({ deepgramKey: key.trim() });
+            const ok = await save({ [field]: key.trim() });
             if (ok) { setKey(""); setEditing(false); }
         }}>
-            <input type="password" placeholder="Paste a Deepgram API key" value={key} onChange={e => setKey(e.currentTarget.value)} autoComplete="off" spellCheck={false} />
+            <input type="password" placeholder={placeholder} value={key} onChange={e => setKey(e.currentTarget.value)} autoComplete="off" spellCheck={false} />
             <button type="submit" className="vc-captions-btn primary" disabled={!key.trim()}>Save</button>
-            {s.hasKey && <button type="button" className="vc-captions-btn" onClick={() => setEditing(false)}>Cancel</button>}
-            <small>Get one with free credit at console.deepgram.com. It's stored by the app on this PC, not in Discord.</small>
+            {hasKey && <button type="button" className="vc-captions-btn" onClick={() => setEditing(false)}>Cancel</button>}
+            <small>{help}</small>
         </form>
     );
+}
+
+function DeepgramKey() {
+    const s = useApp().settings!;
+    return <KeyField field="deepgramKey" clearFlag="clearKey" hasKey={s.hasKey} hint={s.keyHint} placeholder="Paste a Deepgram API key"
+        help="Get one with free credit at console.deepgram.com. It's stored by the app on this PC, not in Discord." />;
+}
+
+function RecapKey() {
+    const s = useApp().settings!;
+    return <KeyField field="groqKey" clearFlag="clearRecapKey" hasKey={!!s.hasRecapKey} hint={s.recapKeyHint ?? ""} placeholder="Paste a Groq API key"
+        help="Free: sign in at console.groq.com and create an API key. It's stored by the app on this PC, not in Discord." />;
 }
 
 function UpdateRow() {
@@ -240,6 +252,10 @@ export function AppSettingsPanel() {
                     <p className="vc-captions-note">More accurate and many languages. People's voices are sent to Deepgram's servers; tell people in the call.</p>
                     <DeepgramKey />
                 </>}
+
+            <h3>Recap</h3>
+            <p className="vc-captions-note">Recap writes a few short points about what you missed: click Recap on the "new messages" bar, or select some lines and click Recap. It uses a free model on Groq, so the lines you recap are sent to Groq's servers.</p>
+            <RecapKey />
 
             <h3>Sessions</h3>
             <Toggle label="Save sessions" note="Keeps each call's transcript on this PC, for the History tab." checked={s.saveSessions} onChange={v => void save({ saveSessions: v })} />

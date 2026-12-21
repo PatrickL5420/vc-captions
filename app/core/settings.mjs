@@ -10,6 +10,7 @@ export const DEFAULTS = {
     engine: "local", // "local" (sherpa-onnx) or "deepgram"
     model: "standard",
     deepgramKey: "",
+    groqKey: "", // for Recap (summaries written by a model on Groq's free tier)
     language: "en",
     port: 7317,
     saveSessions: true,

@@ -146,6 +146,19 @@ test("with the app's token, the plugin reads and changes settings", async () => 
     await p.ask("save", { clearKey: true, settings: {} });
     assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).deepgramKey, "");
 
+    // The Recap (Groq) key works the same way, and Recap without one says what to do.
+    const mark2 = p.messages.length;
+    const recapSaved = await p.ask("save", { settings: { groqKey: "gsk_plugin-5432" } });
+    assert.equal(recapSaved.result.recapKeyHint, "5432");
+    await until(() => p.pushed("settings", mark2).length > 0);
+    assert.equal(JSON.stringify(p.messages).includes("gsk_plugin"), false);
+    assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).groqKey, "gsk_plugin-5432");
+    await p.ask("save", { clearRecapKey: true, settings: {} });
+    assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).groqKey, "");
+    const noKey = await p.ask("recap", { lines: [{ t: Date.now(), name: "Mira", text: "hello" }] });
+    assert.equal(noKey.ok, false);
+    assert.match(noKey.error, /Groq API key/);
+
     assert.equal((await p.ask("load-session", { id: "2000/2000-01-01/nothing" })).ok, false);
     assert.equal((await p.ask("load-session", { id: "../settings.json" })).ok, false);
     assert.deepEqual((await p.ask("search", { query: "zzzz-not-said" })).result, []);
