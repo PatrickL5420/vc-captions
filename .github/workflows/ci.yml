@@ -39,7 +39,8 @@ env:
 jobs:
   app:
     name: App (Windows)
-    if: ${{ !startsWith(github.ref, 'refs/tags/plugin-v') }}
+    # The installer ships the plugin's Vencord build, so this waits for it.
+    needs: plugin
     runs-on: windows-latest
     defaults:
       run:
@@ -87,6 +88,12 @@ jobs:
       - name: Run tests
         run: VC_CAPTIONS_MODELS="$PWD/models" VC_CAPTIONS_DATA="$(cygpath -u "$RUNNER_TEMP")/test-data" npm test
 
+      - name: Get the Vencord build with the plugin
+        uses: actions/download-artifact@v8
+        with:
+          name: vencord-with-voicecaptions
+          path: ${{ runner.temp }}/vencord-build
+
       - name: Package the app with Node.js
         run: |
           tmp=$(cygpath -u "$RUNNER_TEMP")
@@ -97,6 +104,10 @@ jobs:
           cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json assets core engines "$stage/"
           # The launcher rides along so installs updated in the app can replace an older one.
           mkdir -p "$stage/launcher" && cp ../installer/VoiceCaptions.cmd "$stage/launcher/"
+          cp setup.mjs "$stage/"
+          # Vencord with the plugin: the installer and updates put it where Vesktop loads it.
+          mkdir -p "$stage/vencord" && cp -r "$tmp/vencord-build/." "$stage/vencord/"
+          [ -f "$stage/vencord/vencordDesktopMain.js" ] || { echo "the Vencord build is missing"; ls "$stage/vencord"; exit 1; }
           (cd "$stage" && npm ci --omit=dev --no-audit --no-fund)
           cp "$(dirname "$(command -v node)")/node.exe" "$stage/node/node.exe"
           (cd "$stage" && ./node/node.exe -e 'require("sherpa-onnx-node"); console.log("speech engine loads")')
@@ -115,15 +126,31 @@ jobs:
           "$iscc" /Q "/DAppVersion=$VERSION" "/DStage=$RUNNER_TEMP\stage" "/DOutDir=$RUNNER_TEMP\out" VoiceCaptions.iss
           ls -la "$(cygpath -u "$RUNNER_TEMP")/out"
 
-      - name: Check that it installs, starts and uninstalls
+      - name: Check that it installs (with Vesktop), starts and uninstalls
         env:
           MSYS_NO_PATHCONV: 1
+          # Set up Vesktop but don't start it on the CI machine.
+          VC_CAPTIONS_NO_LAUNCH: 1
         run: |
           tmp=$(cygpath -u "$RUNNER_TEMP")
-          "$tmp/out/VoiceCaptions-Setup-$VERSION.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$RUNNER_TEMP\setup.log"
+          # One installer: the app, Vesktop (downloaded from its release and checked), and
+          # Vesktop pointed at the plugin's Vencord build with the plugin switched on.
+          "$tmp/out/VoiceCaptions-Setup-$VERSION.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=vesktop "/LOG=$RUNNER_TEMP\setup.log"
           root="$(cygpath -u "$LOCALAPPDATA")/Programs/VoiceCaptions"
           ls "$root" "$root/versions"
           [ "$(cat "$root/current.txt")" = "$VERSION" ] || { echo "current.txt doesn't name $VERSION"; exit 1; }
+          vesktop="$(cygpath -u "$APPDATA")/vesktop"
+          [ -f "$(cygpath -u "$LOCALAPPDATA")/Programs/vesktop/Vesktop.exe" ] || { echo "Vesktop wasn't installed"; tail -30 "$(cygpath -u "$APPDATA")/VoiceCaptions/logs/voicecaptions.log"; exit 1; }
+          [ -f "$root/vencord/vencordDesktopMain.js" ] || { echo "the plugin build isn't in place"; exit 1; }
+          [ "$(cat "$root/vencord/voicecaptions-version.txt")" = "$VERSION" ] || { echo "the plugin build is the wrong version"; exit 1; }
+          node -e '
+            const [state, settings, dir] = process.argv.slice(1);
+            const s = JSON.parse(require("fs").readFileSync(state, "utf8"));
+            const v = JSON.parse(require("fs").readFileSync(settings, "utf8"));
+            if (String(s.vencordDir).toLowerCase() !== dir.toLowerCase()) throw new Error(`vencordDir is ${s.vencordDir}, not ${dir}`);
+            if (v.plugins?.VoiceCaptions?.enabled !== true) throw new Error("the plugin is not switched on");
+            console.log("Vesktop loads", s.vencordDir, "with VoiceCaptions on");
+          ' "$vesktop/state.json" "$vesktop/settings/settings.json" "$(cygpath -w "$root")\vencord"
 
           health() { # waits for the app on port 7398 and checks it runs version $1
             local h=""
@@ -190,10 +217,13 @@ jobs:
           health "$VERSION"
           tail -20 "$logfile"
 
-          # The uninstaller stops the running app and removes everything but the user's data.
+          # The uninstaller stops the running app, gives Vesktop its own Vencord back, and
+          # removes everything but the user's data.
           "$root/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
           for _ in $(seq 1 60); do [ -d "$root/versions" ] || break; sleep 1; done
           [ ! -d "$root/versions" ] || { echo "uninstall left files behind"; ls -R "$root" | head -50; exit 1; }
+          [ ! -d "$root/vencord" ] || { echo "uninstall left the plugin build behind"; exit 1; }
+          node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if ("vencordDir" in s) throw new Error("Vesktop still points at " + s.vencordDir); console.log("Vesktop uses its own Vencord again")' "$vesktop/state.json"
           echo "installed, started and uninstalled"
 
       - name: Upload Windows app
@@ -207,7 +237,6 @@ jobs:
 
   plugin:
     name: Plugin (Vencord build)
-    if: ${{ !startsWith(github.ref, 'refs/tags/app-v') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -247,9 +276,10 @@ jobs:
         working-directory: vencord
         run: pnpm build
 
-      - name: Check the plugin's version constant matches package.json
+      - name: Check the versions match (the app and plugin are released together)
         run: |
           want=$(jq -r .version vc-captions/plugin/package.json)
+          [ "$(jq -r .version vc-captions/app/package.json)" = "$want" ] || { echo "app/package.json and plugin/package.json have different versions"; exit 1; }
           grep -q "PLUGIN_VERSION = \"$want\"" vc-captions/plugin/voiceCaptions/version.ts || { echo "version.ts doesn't say $want"; cat vc-captions/plugin/voiceCaptions/version.ts; exit 1; }
 
       - name: Check the plugin made it into the build
@@ -266,6 +296,39 @@ jobs:
           path: |
             vencord/dist/*
             !vencord/dist/*.map
+
+  patches:
+    name: Plugin patches (live Discord)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: vc-captions
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Vendicated/Vencord
+          ref: ${{ inputs.vencord_ref || 'main' }}
+          path: vencord
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: vencord/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: vencord/pnpm-lock.yaml
+
+      - name: Install Vencord dependencies
+        working-directory: vencord
+        run: pnpm install --frozen-lockfile
+
+      - name: Add VoiceCaptions as a user plugin
+        run: |
+          mkdir -p vencord/src/userplugins
+          cp -r vc-captions/plugin/voiceCaptions vencord/src/userplugins/
 
       # Vencord's own patch tester: loads Discord's web app (no login needed), loads every
       # chunk and reports patches that no longer match. Fails only on VoiceCaptions' own
@@ -294,7 +357,7 @@ jobs:
     # On main: release each part whose version (app/package.json, plugin/package.json)
     # has no release yet. For a plugin-v*/app-v* tag or a release made on GitHub:
     # attach the files to that release.
-    needs: [app, plugin]
+    needs: [app, plugin, patches]
     if: >-
       !cancelled() && !failure() &&
       (github.event_name == 'push' || github.event_name == 'release') &&
@@ -332,12 +395,12 @@ jobs:
 
           notes() {
             if [ "$1" = app ]; then
-              echo "Download **VoiceCaptions-Setup-${2#v}.exe** and run it. Copies installed with an earlier setup update themselves from the app."
+              echo "Download **VoiceCaptions-Setup-${2#v}.exe** and run it: it installs VoiceCaptions, installs Vesktop if you don't have it, and sets Vesktop up with the VoiceCaptions plugin. Installed copies update themselves (app and plugin) with one click in Discord."
               # Installed apps read this line and wait for the plugin before updating.
               min=$(jq -r '.voicecaptions.minPlugin // empty' app/package.json)
               if [ -n "$min" ]; then echo; echo "Requires plugin $min or newer."; fi
             else
-              echo "Vencord build with the VoiceCaptions plugin. See the README for how to use it with Vesktop."
+              echo "Vencord build with the VoiceCaptions plugin, for setting Vesktop up by hand. The VoiceCaptions installer includes it and does this for you."
             fi
           }
 

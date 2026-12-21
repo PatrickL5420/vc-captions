@@ -50,6 +50,8 @@ export class CaptionService extends EventEmitter {
         /** Set by the app: the plugin token and the app's version, for the hello. */
         this.token = null;
         this.appVersion = null;
+        /** More for the hello: { pluginBuild, managed } (see app.mjs). */
+        this.helloExtra = null;
         this.names = new Map([[TEST_SPEAKER, "Microphone test"]]);
         this.avatars = new Map();
     }
@@ -238,7 +240,7 @@ export class CaptionService extends EventEmitter {
                     // Plugin 0.6+: its version, and the token that unlocks settings and history.
                     plugin.version = typeof msg.plugin === "string" ? msg.plugin.slice(0, 32) : null;
                     plugin.authed = !!this.token && tokenMatches(this.token, msg.token);
-                    send({ type: "hello", app: this.appVersion, authed: plugin.authed });
+                    send({ type: "hello", app: this.appVersion, authed: plugin.authed, ...(this.helloExtra?.() ?? {}) });
                     if (plugin.version) this.emit("plugin-version", plugin.version);
                     if (plugin.authed) this.emit("plugin-authed", { id: plugin.id, send });
                     else this.log("Discord connected without the app's token: settings and history stay locked");

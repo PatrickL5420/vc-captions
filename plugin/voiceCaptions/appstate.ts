@@ -89,11 +89,15 @@ export interface AppState {
     sessions: SessionMeta[];
     log: string[];
     dataDir: string;
+    /** Version of the plugin build the app has put in place for Vesktop (null if none). */
+    pluginBuild: string | null;
+    /** Vesktop loads Vencord from the app's folder, so plugin updates come with the app's. */
+    managed: boolean;
 }
 
 const empty = (): AppState => ({
     connected: false, authed: false, oldApp: false, version: "", settings: null, models: [], update: null,
-    state: null, session: null, sessions: [], log: [], dataDir: "",
+    state: null, session: null, sessions: [], log: [], dataDir: "", pluginBuild: null, managed: false,
 });
 
 let app: AppState = empty();
@@ -137,9 +141,9 @@ export async function refresh() {
 }
 
 /** Called for each message from the app that isn't a caption. */
-export function handleAppMessage(raw: { type: string; app?: string; authed?: boolean; msg?: any; }) {
+export function handleAppMessage(raw: { type: string; app?: string; authed?: boolean; msg?: any; pluginBuild?: string | null; managed?: boolean; }) {
     if (raw.type === "hello") {
-        changed({ authed: !!raw.authed, version: raw.app ?? "" });
+        changed({ authed: !!raw.authed, version: raw.app ?? "", pluginBuild: raw.pluginBuild ?? null, managed: !!raw.managed });
         if (raw.authed) void refresh();
         return;
     }

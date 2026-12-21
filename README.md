@@ -17,10 +17,13 @@ The two are released separately. From 1.0, the app needs plugin 0.6 or newer; an
 - Client mods break Discord's Terms of Service. The plugin depends on Discord internals, so a Discord update can break it.
 - Tell people in the call that you're captioning them. With Deepgram, their voices are sent to Deepgram's servers.
 
-## Install the app (Windows)
+## Install (Windows)
 
-1. Download `VoiceCaptions-Setup-….exe` from the latest **VoiceCaptions** release on the [Releases page](../../releases) and run it. It installs for your Windows account only, so it doesn't ask for admin rights. Node.js is included.
-2. Install the plugin (below), then set VoiceCaptions up from Discord: click the **Captions** button in Discord's title bar (top right), or open VoiceCaptions' plugin settings. Choose how to recognize speech:
+1. Download `VoiceCaptions-Setup-….exe` from the latest **VoiceCaptions** release on the [Releases page](../../releases) and run it. That's the whole install:
+   - it installs the VoiceCaptions app for your Windows account (no admin rights needed; Node.js is included),
+   - if you don't have **Vesktop** (the Discord app VoiceCaptions works in), it downloads it from Vesktop's official GitHub release, checks it, and installs it (untick that if you'd rather not),
+   - it sets Vesktop up with the VoiceCaptions plugin (switched on) and starts Vesktop. If Vesktop was open, it's closed and reopened for this.
+2. In Vesktop, set VoiceCaptions up: click the **Captions** button in Discord's title bar (top right), or open VoiceCaptions' plugin settings. Choose how to recognize speech:
    - **This PC:** free and private. Click the download button next to a model; a progress bar shows the download. **Punctuation** (on by default) adds capitals, commas and full stops; it downloads a small extra model (31 MB) the first time. See [Local models](#local-models) to pick one.
    - **Deepgram:** more accurate, with many languages. Paste an API key from [console.deepgram.com](https://console.deepgram.com/signup), which comes with free sign-up credit. The key stays in the app on your PC; Discord only ever sees its last four characters.
 3. Use the **Transcribe** button next to Deafen in Discord. To check it works without a call, use **Test microphone** in the plugin settings and talk.
@@ -43,7 +46,7 @@ Large models take a couple of minutes to unpack after they download. Nemotron an
 
 ### Updates
 
-The app checks GitHub for a new version when it starts and every 6 hours (turn this off with **Check for updates**; click the version number to check now). When one is out, click **Update**, then **Restart to update**. Your settings and sessions are kept.
+The app checks GitHub for a new version when it starts and every 6 hours (turn this off with **Check for updates** in the plugin settings) and downloads it straight away. Then Discord shows **VoiceCaptions 2.1 is ready**: one click restarts VoiceCaptions into the new version and then restarts Discord with the matching plugin. Your settings and sessions are kept. The app and plugin always have the same version and update together.
 
 Updates and model downloads are checked against a SHA-256 checksum before anything is unpacked, so a damaged download is thrown away. If a new version fails to start, VoiceCaptions goes back to the last version that worked and doesn't offer the broken one again. Updates also bring a new Start-menu launcher when there is one; if the old launcher is still open, it's replaced once VoiceCaptions closes.
 
@@ -75,12 +78,11 @@ In Discord, the VoiceCaptions panel's **History** tab lists past calls by date, 
 
 Turn off **Save sessions** to keep nothing. Uninstalling VoiceCaptions leaves `%APPDATA%\VoiceCaptions` (settings, sessions and downloaded models) in place; delete it yourself if you want them gone.
 
-## Install the plugin (Vesktop)
+## The plugin (Vesktop)
 
-1. Download `vencord-with-voicecaptions-….zip` from the latest **Plugin** release and unzip it.
-2. In Vesktop, open **Settings**, go to **Vesktop Settings**, then **Developer Options**, and set **Vencord Location** to the unzipped folder.
-3. Restart Vesktop, then turn on **VoiceCaptions** under **Vencord**, **Plugins**.
-4. Join a voice call. The app's status dot turns green, and each person gets their own caption line in Discord and in the app.
+The installer sets this up: it puts a Vencord build that includes the plugin in `%LOCALAPPDATA%\Programs\VoiceCaptions\vencord`, sets Vesktop's **Vencord Location** (Settings, Vesktop Settings, Developer Options) to it, and switches the plugin on. Uninstalling VoiceCaptions sets Vesktop back to its own Vencord. Vencord itself then updates with VoiceCaptions releases (CI rebuilds against the latest Vencord every week) instead of by itself.
+
+To set it up by hand instead (for example with your own Vencord build): download `vencord-with-voicecaptions-….zip` from the latest **Plugin** release, unzip it, set Vesktop's **Vencord Location** to that folder, restart Vesktop and turn on **VoiceCaptions** under **Vencord**, **Plugins**. Plugin updates are then up to you; Discord tells you when there's a new one.
 
 ### The Transcribe button
 
@@ -198,13 +200,14 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - `app/core/`: `service.mjs` runs speech-to-text per speaker and tracks Discord, `recorder.mjs` and `sessions.mjs` save calls as sessions (`search-worker.mjs` searches them off the main thread), `updater.mjs` updates installed copies, `models.mjs` downloads models, `tray.mjs` and `tray.ps1` draw the tray icon, `log.mjs` writes the log file, `settings.mjs` and `paths.mjs` handle settings and the data folder.
 - `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation; accurate finals run Parakeet in a second one, `refine-worker.mjs`). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
 - `app/test/`: tests (`npm test`).
+- `app/setup.mjs` and `app/core/vesktop.mjs`: what the installer runs to set Vesktop up (install it, point it at the plugin build, switch the plugin on) and to undo it on uninstall; the app also keeps the plugin build at its own version on every start.
 - `installer/`: the Inno Setup script and the launcher (also shipped in each update, as `launcher/VoiceCaptions.cmd`), which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). The icon is in `app/assets/`.
 
 ### CI and releases
 
 `.github/workflows/ci.yml` runs on every push and pull request, and weekly:
 
-- **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, the plugin's requests and its key check, sessions and search, the Transcribe button, updates that wait for a newer plugin, the updater, the status port's checks, and a mock Deepgram). Then it packages the app with Node.js, builds the installer, and checks that it installs, starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls.
+- **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, the plugin's requests and its key check, sessions and search, the Transcribe button, updates that wait for a newer plugin, the updater, the status port's checks, and a mock Deepgram). Then it packages the app with Node.js and the plugin's Vencord build, builds the installer, and checks that it installs (downloading and installing Vesktop and pointing it at the plugin build), starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls (giving Vesktop its own Vencord back).
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. Then it runs Vencord's own patch tester, which loads Discord's current web app and checks that each of the plugin's hooks into Discord still matches. The weekly run catches Discord and Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
 To release, raise the version and push to `main`:

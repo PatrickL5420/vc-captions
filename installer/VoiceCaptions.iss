@@ -6,8 +6,13 @@
 ;     VoiceCaptions.cmd     launcher
 ;     current.txt           the version to run
 ;     versions\<version>\   app files with Node.js bundled
+;     vencord\             Vencord with the VoiceCaptions plugin, which Vesktop loads
 ; The app updates itself by adding a new folder under versions\, and the launcher
 ; goes back to the version in good.txt if a new one fails to start.
+;
+; It also sets Discord up (setup.mjs, with the bundled Node.js): installs Vesktop if you
+; tick it and it's missing, points Vesktop's Vencord Location at vencord\ and switches
+; the plugin on. Uninstalling puts Vesktop's own Vencord back.
 ; Settings and sessions live in %APPDATA%\VoiceCaptions and are kept on uninstall.
 
 #ifndef AppVersion
@@ -46,6 +51,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=no
 
 [Tasks]
+Name: "vesktop"; Description: "Install Vesktop, the Discord app VoiceCaptions works in (downloaded from its official GitHub release)"; Check: not VesktopInstalled
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
@@ -68,6 +74,9 @@ Type: files; Name: "{app}\good.txt"
 Type: files; Name: "{app}\good.txt.tmp"
 Type: files; Name: "{app}\bad.txt"
 Type: files; Name: "{app}\VoiceCaptions.cmd.tmp"
+Type: filesandordirs; Name: "{app}\vencord"
+Type: filesandordirs; Name: "{app}\vencord.next"
+Type: filesandordirs; Name: "{app}\vencord.old"
 
 [Code]
 // Stops a running copy of VoiceCaptions from this folder, so its files can be replaced or removed.
@@ -79,6 +88,44 @@ begin
     '-NoProfile -NonInteractive -Command "Get-Process node -ErrorAction SilentlyContinue | ' +
     'Where-Object { $_.Path -and $_.Path.StartsWith(''' + Dir + '\'', [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function VesktopInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{localappdata}\Programs\vesktop\Vesktop.exe')) or
+    FileExists(ExpandConstant('{commonpf64}\Vesktop\Vesktop.exe'));
+end;
+
+// Runs setup.mjs from the given version folder with the bundled Node.js. Returns its exit code.
+function RunSetupHelper(Version, Args: String): Integer;
+var
+  Dir: String;
+begin
+  Dir := ExpandConstant('{app}\versions\') + Version;
+  if not Exec(Dir + '\node\node.exe', '"' + Dir + '\setup.mjs" --root "' + ExpandConstant('{app}') + '" ' + Args,
+    Dir, SW_HIDE, ewWaitUntilTerminated, Result) then
+    Result := 1;
+end;
+
+procedure SetUpDiscord;
+var
+  Args: String;
+  Code: Integer;
+begin
+  WizardForm.StatusLabel.Caption := 'Setting up Discord (Vesktop) for VoiceCaptions...';
+  Args := '';
+  if WizardIsTaskSelected('vesktop') then
+  begin
+    Args := '--vesktop';
+    WizardForm.StatusLabel.Caption := 'Downloading and installing Vesktop, then setting it up for VoiceCaptions...';
+  end;
+  Code := RunSetupHelper('{#AppVersion}', Args);
+  if Code = 2 then
+    SuppressibleMsgBox('Vesktop couldn''t be downloaded or installed. Install it from vesktop.dev, then run this setup again: it will set Vesktop up for VoiceCaptions.',
+      mbError, MB_OK, IDOK)
+  else if Code <> 0 then
+    SuppressibleMsgBox('VoiceCaptions is installed, but setting up Vesktop for it didn''t work. The details are in %APPDATA%\VoiceCaptions\logs.',
+      mbError, MB_OK, IDOK);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -94,11 +141,20 @@ begin
     SaveStringToFile(ExpandConstant('{app}\current.txt'), '{#AppVersion}', False);
     // A fresh install of this version is no longer "bad", even if an update to it failed.
     DeleteFile(ExpandConstant('{app}\bad.txt'));
+    SetUpDiscord;
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Version: AnsiString;
+  Code: Integer;
 begin
   if CurUninstallStep = usUninstall then
+  begin
     StopRunningApp(ExpandConstant('{app}'));
+    // Vesktop goes back to its own Vencord before the plugin's files are removed.
+    if LoadStringFromFile(ExpandConstant('{app}\current.txt'), Version) then
+      Code := RunSetupHelper(Trim(String(Version)), '--uninstall');
+  end;
 end;

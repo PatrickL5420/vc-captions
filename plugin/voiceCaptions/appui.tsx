@@ -16,6 +16,7 @@ import { AppModel, ask, getApp, useApp } from "./appstate";
 export const actions = {
     startApp: async () => { },
     testMic: () => { },
+    finishUpdate: () => { },
     pluginVersion: "",
 };
 
@@ -183,7 +184,7 @@ function UpdateRow() {
         button = null;
     } else if (u?.ready) {
         status = `Version ${u.info?.latest} is ready.`;
-        button = <button type="button" className="vc-captions-btn small primary" onClick={() => void run("restart")}>Restart to update</button>;
+        button = <button type="button" className="vc-captions-btn small primary" onClick={() => actions.finishUpdate()}>Restart to update</button>;
     } else if (u?.info?.available) {
         status = u.needsPlugin ? `Version ${u.info.latest} needs plugin ${u.needsPlugin} or newer. Update the plugin first.` : `Version ${u.info.latest} is available.`;
         if (!u.needsPlugin) button = u.canSelfUpdate

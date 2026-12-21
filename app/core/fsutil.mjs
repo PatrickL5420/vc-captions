@@ -34,8 +34,8 @@ export function writeFileAtomic(file, text) {
  * it has been checked, so a damaged or tampered file never gets near the disk's real
  * install folders, and the error says what went wrong instead of a decoder's complaint.
  */
-export async function downloadVerified(res, file, expected, { what = "download", onData, signal } = {}) {
-    const hash = createHash("sha256");
+export async function downloadVerified(res, file, expected, { what = "download", onData, signal, algorithm = "sha256", encoding = "hex" } = {}) {
+    const hash = createHash(algorithm);
     const source = Readable.fromWeb(res.body);
     source.on("data", c => {
         hash.update(c);
@@ -43,7 +43,8 @@ export async function downloadVerified(res, file, expected, { what = "download",
     });
     try {
         await pipeline(source, createWriteStream(file), { signal });
-        if (hash.digest("hex") !== String(expected).toLowerCase()) {
+        const actual = hash.digest(encoding);
+        if (encoding === "hex" ? actual !== String(expected).toLowerCase() : actual !== String(expected)) {
             throw new Error(`The ${what} is damaged (checksum mismatch). Try again.`);
         }
     } catch (e) {

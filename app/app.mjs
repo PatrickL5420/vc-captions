@@ -16,7 +16,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -24,12 +24,13 @@ import { writeFileAtomic } from "./core/fsutil.mjs";
 import { LOG_DIR, writeLogFile } from "./core/log.mjs";
 import { pluginToken } from "./core/token.mjs";
 import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUATION, removeModel } from "./core/models.mjs";
-import { DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
+import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
-import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
+import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, installRoot, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
+import { syncVencord, vencordVersion, vesktopUses } from "./core/vesktop.mjs";
 
 const { values: args } = parseArgs({
     options: {
@@ -82,6 +83,18 @@ let settings = loadSettings();
 const service = new CaptionService();
 service.token = pluginToken();
 service.appVersion = VERSION;
+
+// The plugin build the app ships, in the fixed folder Vesktop loads Vencord from
+// (<install folder>\vencord, set up by the installer). Kept at this app's version, so an
+// update (or a rollback) brings the matching plugin; Vesktop picks it up when it restarts.
+const pluginDir = (() => { const root = installRoot(); return root ? join(root, "vencord") : null; })();
+function pluginBuild() {
+    if (!pluginDir) return { pluginBuild: null, managed: false };
+    let managed = false;
+    try { managed = vesktopUses(pluginDir); } catch { /* not set up */ }
+    return { pluginBuild: vencordVersion(pluginDir), managed };
+}
+service.helloExtra = pluginBuild;
 const recorder = new Recorder(service, SESSIONS_DIR, {
     enabled: () => settings.saveSessions,
     engineName: () => service.engine?.name ?? null,
@@ -181,6 +194,15 @@ async function handlePluginRequest(request) {
         case "search": return (await recorder.store.search(String(msg.query ?? ""))) ?? null;
         case "check-update": await checkUpdate(); return updateState();
         case "add-message": return recorder.addMessage(chatLine(msg));
+        case "adopt-vesktop": {
+            // A plugin set up by hand: let the app keep it up to date from now on. setup.mjs
+            // closes Vesktop, points it at the app's plugin build and starts it again, so it
+            // runs on its own (Vesktop, and this connection, go away while it works).
+            if (!pluginDir || process.platform !== "win32") throw new Error("Only an installed VoiceCaptions can do this.");
+            spawn(process.execPath, [join(APP_DIR, "setup.mjs"), "--root", dirname(pluginDir)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+            log("Setting Vesktop up to load the plugin from VoiceCaptions");
+            return true;
+        }
         case "mark-read": return recorder.markRead(Number(msg.t));
         case "open-logs": mkdirSync(LOG_DIR, { recursive: true }); openPath(LOG_DIR); return true;
         // These report back through announcements (download progress, update progress).
@@ -247,6 +269,8 @@ function modelsState() {
 /** The plugin version an available update needs, if the plugin seen here is older. */
 function needsPlugin() {
     const required = update.info?.available ? update.info.requiresPlugin : null;
+    // A plugin the app manages is updated with the app.
+    if (pluginBuild().managed) return null;
     if (!required || !pluginVersion) return null;
     return compareVersions(pluginVersion, required) < 0 ? required : null;
 }
@@ -368,6 +392,8 @@ async function checkUpdate() {
     }
     update.checking = false;
     broadcast({ type: "update", update: updateState() });
+    // Downloads it straight away; Discord then offers one click to restart and finish.
+    if (update.info?.available && !update.ready && canSelfUpdate() && !needsPlugin()) void runUpdate();
 }
 
 async function runUpdate() {
@@ -538,6 +564,11 @@ http.listen(statusPort, "127.0.0.1", async () => {
     const recovered = recorder.store.recover();
     if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);
     try { cleanOldVersions(); } catch (e) { log(`Couldn't remove old versions: ${e.message}`); }
+    if (pluginDir) {
+        try {
+            if (syncVencord(join(APP_DIR, "vencord"), pluginDir, VERSION)) log(`Installed the Discord plugin ${VERSION}; it's used when Discord restarts`);
+        } catch (e) { log(`Couldn't install the Discord plugin: ${e.message}`); }
+    }
     try {
         await service.listen(Number(settings.port) || DEFAULTS.port);
     } catch (e) {

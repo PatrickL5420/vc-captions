@@ -19,6 +19,7 @@ import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { openPluginModal } from "@components/settings/tabs/plugins/PluginModal";
 import { Logger } from "@utils/Logger";
+import { relaunch } from "@utils/native";
 import definePlugin, { makeRange, OptionType, PluginNative } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
 import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, useStateFromStores } from "@webpack/common";
@@ -484,15 +485,59 @@ function noticeOnce(key: string, show: () => void) {
     show();
 }
 
+/*
+ * One-click updates. The app downloads an update by itself; one click restarts the app
+ * into it, the new app puts the matching plugin build in place for Vesktop, and once it's
+ * back, Discord restarts into the new plugin.
+ */
+let relaunchAskedAt = 0;
+
+function finishUpdate() {
+    if (getApp().managed) relaunchAskedAt = Date.now();
+    void Native.request("restart", {});
+}
+
+/** The app has put a newer plugin build in place: restart Discord to load it. */
+function checkRelaunch() {
+    const a = getApp();
+    if (!a.managed || !a.pluginBuild || !newer(a.pluginBuild, PLUGIN_VERSION)) return;
+    if (relaunchAskedAt && Date.now() - relaunchAskedAt < 5 * 60_000) {
+        relaunchAskedAt = 0;
+        relaunch();
+        return;
+    }
+    noticeOnce(`relaunch-${a.pluginBuild}`, () => showNotification({
+        title: "Restart Discord to finish updating",
+        body: `VoiceCaptions ${a.pluginBuild} is installed. Click to restart Discord.`,
+        onClick: () => relaunch(),
+        noPersist: true,
+    }));
+}
+
+/** A plugin set up by hand, next to an app that could keep it up to date: offer that once. */
+function checkAdopt() {
+    const a = getApp();
+    if (!a.authed || a.managed || !a.pluginBuild) return;
+    noticeOnce("adopt", () => showNotification({
+        title: "Let VoiceCaptions keep this plugin up to date?",
+        body: "Click to switch Vesktop to the plugin VoiceCaptions installed. Discord restarts once; after that, app and plugin update together with one click.",
+        onClick: () => void Native.request("adopt-vesktop", {}),
+        noPersist: true,
+    }));
+}
+
 function checkAppNotices() {
+    checkRelaunch();
+    checkAdopt();
     const u = getApp().update;
     if (!u?.info?.available) return;
     const v = u.info.latest;
     if (u.ready) {
+        const managed = getApp().managed;
         noticeOnce(`ready-${v}`, () => showNotification({
             title: `VoiceCaptions ${v} is ready`,
-            body: "Click to restart the app and finish updating.",
-            onClick: () => void Native.request("restart", {}),
+            body: managed ? "Click to restart VoiceCaptions and Discord and finish updating." : "Click to restart the app and finish updating.",
+            onClick: finishUpdate,
             noPersist: true,
         }));
     } else if (u.needsPlugin) {
@@ -519,6 +564,8 @@ const newer = (a: string, b: string) => {
 };
 
 async function checkPluginUpdate() {
+    // The app updates a plugin it manages; this is for plugins installed by hand.
+    if (getApp().managed) return;
     const latest = await Native.latestPluginRelease();
     if (!latest || !newer(latest.version, PLUGIN_VERSION) || settings.store.lastPluginNotice === latest.version) return;
     settings.store.lastPluginNotice = latest.version;
@@ -754,6 +801,7 @@ export default definePlugin({
             else lastConnectAttempt = 0;
         };
         actions.testMic = () => void testMic();
+        actions.finishUpdate = finishUpdate;
         actions.pluginVersion = PLUGIN_VERSION;
         noticeTimer = setInterval(checkAppNotices, 5000);
         setTimeout(() => void checkPluginUpdate(), 15_000);
