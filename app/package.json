@@ -1,6 +1,6 @@
 {
   "name": "voicecaptions",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "private": true,
   "description": "VoiceCaptions: live, per-speaker captions for Discord voice calls (on-device or Deepgram).",
   "repository": {

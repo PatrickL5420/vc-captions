@@ -278,6 +278,8 @@ function jumpTo(m: ChatMessage) {
 
 /** A chat message, quoted: click to go to it in its channel. */
 function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
+    const images = m.attachments.filter(a => a.image && a.url);
+    const files = m.attachments.filter(a => !(a.image && a.url));
     const body = query
         ? highlight(m.content, query)
         : Parser.parse(m.content, true, { channelId: m.channelId, messageId: m.id, allowLinks: true, allowEmojiLinks: true, viewingChannelId: SelectedChannelStore.getChannelId() });
@@ -296,12 +298,16 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
         >
             <div className="vc-captions-quote-head"><ChannelIcon />{m.channelName}</div>
             {m.content && <div className="vc-captions-quote-body">{body}</div>}
-            {m.attachments.length > 0 && (
+            {images.length > 0 && (
+                // Like Discord: one image at its own shape (up to 350 px tall), several in a grid.
+                <div className={`vc-captions-quote-images${images.length > 1 ? " vc-captions-quote-grid" : ""}`}>
+                    {images.slice(0, 4).map((a, i) => <img key={i} src={a.url} alt={a.name} loading="lazy" />)}
+                </div>
+            )}
+            {(files.length > 0 || images.length > 4) && (
                 <div className="vc-captions-quote-files">
-                    {m.attachments.slice(0, 4).map((a, i) => a.image && a.url
-                        ? <img key={i} src={a.url} alt={a.name} loading="lazy" />
-                        : <span key={i} className="vc-captions-quote-file">{a.name}</span>)}
-                    {m.attachments.length > 4 && <span className="vc-captions-quote-file">+{m.attachments.length - 4} more</span>}
+                    {files.map((a, i) => <span key={i} className="vc-captions-quote-file">{a.name}</span>)}
+                    {images.length > 4 && <span className="vc-captions-quote-file">+{images.length - 4} more</span>}
                 </div>
             )}
         </div>
