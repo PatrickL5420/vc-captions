@@ -9,7 +9,7 @@ import type { IpcMainInvokeEvent } from "electron";
 import { existsSync, readFileSync } from "fs";
 import { createConnection, Socket } from "net";
 import { homedir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 
 const FRAME_AUDIO = 1;
 const FRAME_JSON = 2;
@@ -184,14 +184,19 @@ export function launchApp(_: IpcMainInvokeEvent, customPath: string) {
     const launcher = launcherCandidates(customPath).find(p => existsSync(p));
     if (!launcher) return "VoiceCaptions isn't installed. Install it, or set its path in the plugin settings.";
     try {
-        // The launcher's console opens minimized and closes once the app is up.
-        // /s keeps cmd's quote handling predictable for paths with spaces.
-        const child = spawn("cmd.exe", ["/d", "/s", "/c", `"start "" /min "${launcher}" --no-open"`], {
-            detached: true,
-            stdio: "ignore",
-            windowsHide: true,
-            windowsVerbatimArguments: true,
-        });
+        // No console window: VoiceCaptions.exe (next to the launcher) starts it hidden; without
+        // it (an install from before 2.9.0), a hidden cmd runs the launcher, told there's no
+        // window to keep open. /s keeps cmd's quote handling predictable for paths with spaces.
+        const exe = join(dirname(launcher), "VoiceCaptions.exe");
+        const child = existsSync(exe)
+            ? spawn(exe, ["--no-open"], { detached: true, stdio: "ignore", windowsHide: true })
+            : spawn("cmd.exe", ["/d", "/s", "/c", `""${launcher}" --no-open"`], {
+                detached: true,
+                stdio: "ignore",
+                windowsHide: true,
+                windowsVerbatimArguments: true,
+                env: { ...process.env, VC_CAPTIONS_HIDDEN: "1" },
+            });
         child.on("error", () => { });
         child.unref();
         return "";

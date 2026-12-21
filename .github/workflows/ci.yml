@@ -147,6 +147,13 @@ jobs:
           cp -r app.mjs server.mjs protocol.mjs package.json package-lock.json assets core engines "$stage/"
           # The launcher rides along so installs updated in the app can replace an older one.
           mkdir -p "$stage/launcher" && cp ../installer/VoiceCaptions.cmd "$stage/launcher/"
+          # VoiceCaptions.exe: starts the launcher without a console window (for shortcuts),
+          # built with the C# compiler that comes with Windows.
+          csc="$(cygpath -u "$WINDIR")/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          MSYS2_ARG_CONV_EXCL='*' "$csc" /nologo /target:winexe /optimize \
+            "/win32icon:$(cygpath -w assets/VoiceCaptions.ico)" \
+            "/out:$(cygpath -w "$stage/launcher/VoiceCaptions.exe")" "$(cygpath -w ../installer/launcher.cs)"
+          [ -f "$stage/launcher/VoiceCaptions.exe" ] || { echo "VoiceCaptions.exe wasn't built"; exit 1; }
           cp setup.mjs "$stage/"
           # Vencord with the plugin: the installer and updates put it where Vesktop loads it.
           mkdir -p "$stage/vencord" && cp -r "$tmp/vencord-build/." "$stage/vencord/"
@@ -258,6 +265,13 @@ jobs:
           fi
           grep "launcher helper" "$logfile"
           echo "replaced the 0.3.0 launcher after it exited"
+
+          # The shortcuts' starter: no console window, and it waits for the launcher.
+          stop_app
+          [ -f "$root/VoiceCaptions.exe" ] || { echo "VoiceCaptions.exe wasn't installed"; exit 1; }
+          VC_CAPTIONS_NO_DIALOG=1 "$root/VoiceCaptions.exe" --no-open --gui-port 7398 < /dev/null
+          health "$VERSION"
+          echo "started through VoiceCaptions.exe"
 
           # The new launcher starts it in the background again.
           (cd "$root" && cmd.exe /c "VoiceCaptions.cmd --no-open --gui-port 7398") < /dev/null

@@ -185,6 +185,28 @@ test("replaces an old launcher, but not while it may still be running", () => {
     assert.equal(updater.refreshLauncher({ launcherRunning: true, spawnHelper: () => assert.fail("nothing to do") }), "current");
 });
 
+test("installs the windowless starter, points old shortcuts at it once, and starts hidden", () => {
+    const shipped = Buffer.from("MZ pretend exe");
+    mkdirSync(join(running, "launcher"), { recursive: true });
+    writeFileSync(join(running, "launcher", "VoiceCaptions.exe"), shipped);
+    const exe = join(root, "VoiceCaptions.exe");
+    // No starter yet (an install updated in the app from before 2.9.0): hidden cmd.
+    const before = updater.hiddenStart(join(root, "VoiceCaptions.cmd"), ["--no-open"]);
+    assert.equal(before.file, "cmd.exe");
+    assert.equal(before.options.env.VC_CAPTIONS_HIDDEN, "1");
+    assert.equal(before.args.at(-1), `""${join(root, "VoiceCaptions.cmd")}" "--no-open""`);
+
+    assert.equal(updater.refreshStarter(), "updated");
+    assert.deepEqual(readFileSync(exe), shipped);
+    assert.equal(updater.refreshStarter(), "current");
+    const scripts = [];
+    assert.equal(updater.retargetShortcuts({ run: s => scripts.push(s) }), true);
+    assert.match(scripts[0], /\$link\.TargetPath -ieq \$cmd/);
+    assert.ok(scripts[0].includes(`$exe = '${exe.replaceAll("'", "''")}'`));
+    // With the starter: it's what's started.
+    assert.deepEqual(updater.hiddenStart(join(root, "VoiceCaptions.cmd"), ["--no-open"]), { file: exe, args: ["--no-open"], options: {} });
+});
+
 test("the launcher helper copies the file only after the old launcher exits", async () => {
     const { spawn } = await import("node:child_process");
     const dir = mkdtempSync(join(tmpdir(), "vcc-launcher-"));

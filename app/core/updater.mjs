@@ -87,6 +87,72 @@ export function refreshLauncher({ launcherRunning = false, spawnHelper = spawnLa
     return "updated";
 }
 
+/**
+ * Installs VoiceCaptions.exe (starts the launcher without a console window) from this version
+ * into the install folder if it's missing or different. Setup puts it there; this brings it to
+ * copies updated in the app. If it's running it can't be replaced: tried again next start.
+ * Returns "current", "updated", "busy", or null when there's nothing to do.
+ */
+export function refreshStarter() {
+    const root = installRoot();
+    const source = join(APP_DIR, "launcher", "VoiceCaptions.exe");
+    if (!root || !existsSync(source)) return null;
+    const target = join(root, "VoiceCaptions.exe");
+    const wanted = readFileSync(source);
+    if (existsSync(target) && readFileSync(target).equals(wanted)) return "current";
+    try {
+        writeFileAtomic(target, wanted);
+        return "updated";
+    } catch {
+        return "busy";
+    }
+}
+
+/**
+ * Points the Start menu and desktop shortcuts that start VoiceCaptions.cmd (made by Setup
+ * before 2.9.0, so they open a console window) at VoiceCaptions.exe. Runs once, when the
+ * exe first arrives with an update made in the app.
+ */
+export function retargetShortcuts({ run = runHiddenPowerShell } = {}) {
+    const root = installRoot();
+    if (!root || !existsSync(join(root, "VoiceCaptions.exe"))) return false;
+    const q = s => `'${s.replaceAll("'", "''")}'`;
+    run(`$cmd = ${q(join(root, "VoiceCaptions.cmd"))}; $exe = ${q(join(root, "VoiceCaptions.exe"))}
+$sh = New-Object -ComObject WScript.Shell
+foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {
+    $path = Join-Path $dir 'VoiceCaptions.lnk'
+    if (-not (Test-Path -LiteralPath $path)) { continue }
+    $link = $sh.CreateShortcut($path)
+    if ($link.TargetPath -ieq $cmd) { $link.TargetPath = $exe; $link.WindowStyle = 1; $link.Save() }
+}`);
+    return true;
+}
+
+function runHiddenPowerShell(script) {
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], {
+        detached: true,
+        windowsHide: true,
+        stdio: "ignore",
+    });
+    child.on("error", () => { });
+    child.unref();
+}
+
+/**
+ * How to start the installed app without a window: VoiceCaptions.exe when it's there,
+ * otherwise the launcher through a hidden cmd (told there's no window to keep open).
+ */
+export function hiddenStart(launcher, args = []) {
+    const exe = join(dirname(launcher), "VoiceCaptions.exe");
+    if (existsSync(exe)) return { file: exe, args, options: {} };
+    return {
+        file: "cmd.exe",
+        args: ["/d", "/s", "/c", `""${launcher}"${args.map(a => ` "${a}"`).join("")}"`],
+        options: { windowsVerbatimArguments: true, env: { ...process.env, VC_CAPTIONS_HIDDEN: "1" } },
+    };
+}
+
 /** The helper that copies the launcher once the old one exits; also used by the tests. */
 export const LAUNCHER_HELPER = `
 const fs = require("node:fs");

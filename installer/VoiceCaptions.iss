@@ -57,14 +57,16 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "VoiceCaptions.cmd"; DestDir: "{app}"; Flags: ignoreversion
+; Starts the launcher without a console window (see launcher.cs); CI builds it into the stage.
+Source: "{#Stage}\launcher\VoiceCaptions.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app\assets\VoiceCaptions.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\VoiceCaptions"; Filename: "{app}\VoiceCaptions.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceCaptions.ico"; Flags: runminimized
-Name: "{autodesktop}\VoiceCaptions"; Filename: "{app}\VoiceCaptions.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceCaptions.ico"; Flags: runminimized; Tasks: desktopicon
+Name: "{autoprograms}\VoiceCaptions"; Filename: "{app}\VoiceCaptions.exe"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceCaptions.ico"
+Name: "{autodesktop}\VoiceCaptions"; Filename: "{app}\VoiceCaptions.exe"; WorkingDir: "{app}"; IconFilename: "{app}\VoiceCaptions.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\VoiceCaptions.cmd"; WorkingDir: "{app}"; Description: "Start VoiceCaptions"; Flags: postinstall nowait skipifsilent runminimized
+Filename: "{app}\VoiceCaptions.exe"; WorkingDir: "{app}"; Description: "Start VoiceCaptions"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\versions"

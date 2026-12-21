@@ -27,7 +27,8 @@ if not errorlevel 1 exit /b 0
 :failed
 echo.
 echo VoiceCaptions didn't start. The log is in %APPDATA%\VoiceCaptions\logs.
-pause
+rem Started without a window (VoiceCaptions.exe, the plugin, a restart): nothing to keep open.
+if not defined VC_CAPTIONS_HIDDEN pause
 exit /b 1
 
 :run

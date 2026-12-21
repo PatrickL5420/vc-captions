@@ -31,7 +31,7 @@ import { PROVIDERS, recap } from "./core/recap.mjs";
 import { PRESENCE_TEXT } from "./core/sessions.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
-import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, installRoot, installUpdate, launcherPath, markGood, refreshLauncher, releasesPage, VERSION } from "./core/updater.mjs";
+import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, hiddenStart, installRoot, installUpdate, launcherPath, markGood, refreshLauncher, refreshStarter, releasesPage, retargetShortcuts, VERSION } from "./core/updater.mjs";
 import { syncVencord, vencordVersion, vesktopUses } from "./core/vesktop.mjs";
 
 const { values: args } = parseArgs({
@@ -506,7 +506,8 @@ async function restart() {
     http.closeAllConnections();
     await new Promise(r => http.close(() => r()));
     // The Discord plugin reconnects to the new version by itself.
-    spawn("cmd", ["/c", "start", "", "/min", launcher, "--no-open"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    const start = hiddenStart(launcher, ["--no-open"]);
+    spawn(start.file, start.args, { detached: true, stdio: "ignore", windowsHide: true, ...start.options }).on("error", () => { }).unref();
     setTimeout(() => process.exit(0), 300);
 }
 
@@ -622,6 +623,11 @@ http.listen(statusPort, "127.0.0.1", async () => {
             if (done === "updated") log("Updated the launcher");
             else if (done === "scheduled") log("The launcher will be updated when VoiceCaptions closes");
         } catch (e) { log(`Couldn't update the launcher: ${e.message}`); }
+        try {
+            // VoiceCaptions.exe starts it without a console window: bring it to copies
+            // updated in the app, and point their old shortcuts at it.
+            if (refreshStarter() === "updated" && retargetShortcuts()) log("Shortcuts now start VoiceCaptions without a window");
+        } catch (e) { log(`Couldn't update the starter: ${e.message}`); }
     }, goodAfter).unref();
     if (migrated.length) log(`Moved ${migrated.join(", ")} to ${DATA_DIR}`);
     const recovered = recorder.store.recover();

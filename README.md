@@ -218,7 +218,7 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - `app/engines/`: Deepgram and sherpa-onnx (which runs in a worker thread, `sherpa-worker.mjs`, along with punctuation; accurate finals run Parakeet in a second one, `refine-worker.mjs`). Each needs only `createSession(userId, emit)`, so adding another is straightforward.
 - `app/test/`: tests (`npm test`).
 - `app/setup.mjs` and `app/core/vesktop.mjs`: what the installer runs to set Vesktop up (install it, point it at the plugin build, switch the plugin on) and to undo it on uninstall; the app also keeps the plugin build at its own version on every start.
-- `installer/`: the Inno Setup script and the launcher (also shipped in each update, as `launcher/VoiceCaptions.cmd`), which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). The icon is in `app/assets/`.
+- `installer/`: the Inno Setup script and the launcher (also shipped in each update, as `launcher/VoiceCaptions.cmd`), which rolls back to the last working version if a new one fails to start (`current.txt`, `good.txt`, `bad.txt` in the install folder). `launcher.cs` is `VoiceCaptions.exe`, which the shortcuts start: it runs the launcher without a console window and shows a message only if VoiceCaptions didn't start (CI builds it with the C# compiler that comes with Windows). Copies updated in the app get it too, and their old shortcuts are pointed at it. The icon is in `app/assets/`.
 
 ### CI and releases
 
