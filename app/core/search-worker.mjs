@@ -17,7 +17,7 @@ search: for (const s of sessions) {
         if (!raw || !raw.toLowerCase().includes(q)) continue;
         let line;
         try { line = JSON.parse(raw); } catch { continue; }
-        if (line.event) continue; // "captions started/stopped" markers
+        if (line.event || line.presence) continue; // "captions started/stopped" markers, joins and leaves
         if (String(line.text).toLowerCase().includes(q) || String(line.name).toLowerCase().includes(q)) {
             hits.push({ session: s.id, title: s.title, start: s.start, ...line });
             if (hits.length >= limit) break search;

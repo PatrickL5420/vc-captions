@@ -36,6 +36,7 @@ export class Recorder extends EventEmitter {
         this.activeChannelId = null;
         this.segment = null; // { start, written } while captions are on in a call
         this.paused = null; // timer that ends the session if you don't come back
+        this.pendingPresence = []; // joins and leaves in this call from before its session started
         this.graceTimer = null;
         this.flushTimer = setInterval(() => this.flush(), FLUSH_MS);
 
@@ -108,6 +109,7 @@ export class Recorder extends EventEmitter {
     leave(at) {
         this.closeSegment(at);
         this.call = null;
+        this.pendingPresence = [];
         if (this.active && !this.paused) {
             this.paused = setTimeout(() => this.endSession(), this.mergeMs);
             this.paused.unref?.();
@@ -126,6 +128,8 @@ export class Recorder extends EventEmitter {
             this.activeChannelId = this.call?.channel?.id ?? null;
             this.emit("session", this.current());
         }
+        // Joins and leaves from before captions started (yours, when you joined) come first.
+        for (const p of this.pendingPresence.splice(0)) this.store.addLine(this.active, p);
         if (!this.segment.written) {
             this.store.addEvent(this.active, { at: this.segment.start, event: "started" });
             this.segment.written = true;
@@ -156,6 +160,24 @@ export class Recorder extends EventEmitter {
             saved = true;
         });
         return saved;
+    }
+
+    /**
+     * Someone joined or left the call (self: you did). Saved with the call's session; from
+     * before the session starts (you joined, then turned captions on), kept until it does,
+     * and dropped if captions never record in this call. Returns whether it was kept.
+     */
+    addPresence({ at, userId, name, avatar, presence, self }) {
+        if (!this.enabled() || !this.call) return false;
+        const line = { at, userId, name, avatar, presence, self, text: "" };
+        if (this.active) {
+            let saved = false;
+            this.write(() => { this.store.addLine(this.active, line); saved = true; });
+            return saved;
+        }
+        this.pendingPresence.push(line);
+        if (this.pendingPresence.length > 200) this.pendingPresence.shift();
+        return true;
     }
 
     /** Everything up to this time has been read in the plugin. */

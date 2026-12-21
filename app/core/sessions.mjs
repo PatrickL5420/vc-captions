@@ -88,14 +88,24 @@ export class SessionStore {
 
     /**
      * A caption, or (with message) a chat message from a watched channel:
-     * message = { id, channelId, guildId, channelName, attachments: [{ name, url, image }] }.
+     * message = { id, channelId, guildId, channelName, attachments: [{ name, url, image }] },
+     * or (with presence "joined" or "left") someone joining or leaving the call (self: you).
      */
-    addLine(session, { at, userId, name, text, avatar, message }) {
+    addLine(session, { at, userId, name, text, avatar, message, presence, self }) {
         const { dir, meta } = session;
         const line = { t: at, userId, name, text };
         if (message) line.message = message;
-        appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify(line) + "\n");
         const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        if (presence) {
+            line.presence = presence;
+            if (self) line.self = true;
+            appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify(line) + "\n");
+            appendFileSync(join(dir, "transcript.txt"), `[${time}] ${name} ${presence === "joined" ? "joined" : "left"} the call\n`);
+            if (avatar) (meta.avatars ??= {})[userId] = avatar;
+            session.dirty = true;
+            return;
+        }
+        appendFileSync(join(dir, "transcript.jsonl"), JSON.stringify(line) + "\n");
         const files = message?.attachments?.length ? ` [${message.attachments.map(a => a.name).join(", ")}]` : "";
         appendFileSync(join(dir, "transcript.txt"), message
             ? `[${time}] ${name} in ${message.channelName}: ${text}${files}\n`

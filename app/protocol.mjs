@@ -16,7 +16,9 @@
 //           "open-session", "open-data", "open-logs", "check-update", "install-update",
 //           "restart", "start", "stop", "adopt-vesktop" (point Vesktop at the app's plugin
 //           build), "add-message" (a chat message shown in the Live tab,
-//           saved with the session while captions record), "mark-read" ({ t }: read up to)
+//           saved with the session while captions record), "add-presence" ({ at, userId,
+//           name, avatar, presence: "joined"|"left", self }: someone joined or left the
+//           call, saved with its session), "mark-read" ({ t }: read up to)
 //
 // App -> plugin, newline-delimited JSON:
 //   { type: "caption", userId, text, final }

@@ -42,6 +42,9 @@ export interface TranscriptLine {
     message?: ChatMessage;
     /** Set for a "captions started/stopped" divider (then there's no speaker). */
     event?: "started" | "stopped";
+    /** Set when the person joined or left the call; self: you did. */
+    presence?: "joined" | "left";
+    self?: boolean;
     t: number;
     userId: string;
     name: string;
@@ -126,6 +129,13 @@ class CaptionStore {
     chatMessage(userId: string, who: Who, message: ChatMessage, at = Date.now()) {
         if (this.transcript.some(l => l.message?.id === message.id)) return;
         this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: message.content, message });
+        if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
+        this.changed();
+    }
+
+    /** Someone joined or left the call (self: you did). */
+    presence(userId: string, who: Who, presence: "joined" | "left", self: boolean, at = Date.now()) {
+        this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: `${presence} the call`, presence, self });
         if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
         this.changed();
     }

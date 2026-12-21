@@ -167,7 +167,7 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
 
-interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; }
+interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; presence?: "joined" | "left"; self?: boolean; }
 
 /** Discord's red "NEW" divider, with its notched pill. */
 function NewDivider() {
@@ -190,6 +190,29 @@ function WavyDivider({ event, t }: { event: "started" | "stopped"; t: number; })
             <span className="vc-captions-wave" />
             <span className="vc-captions-wavy-label" title={fullFmt.format(t)}>Captions {event} · {timeFmt.format(t)}</span>
             <span className="vc-captions-wave" />
+        </div>
+    );
+}
+
+/** "Mira joined the call", like Discord's system messages: an arrow in the gutter. */
+function PresenceLine({ l, mark, focused }: { l: Line; mark: string; focused: boolean; }) {
+    const joined = l.presence === "joined";
+    return (
+        <div className={`vc-captions-msg vc-captions-presence vc-captions-presence-${l.presence}${focused ? " vc-captions-msg-focus" : ""}`}>
+            <span className="vc-captions-msg-gutter vc-captions-presence-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d={joined
+                    ? "M13.3 4.3a1 1 0 0 1 1.4 0l7 7a1 1 0 0 1 0 1.4l-7 7a1 1 0 0 1-1.4-1.4L18.6 13H3a1 1 0 1 1 0-2h15.6l-5.3-5.3a1 1 0 0 1 0-1.4Z"
+                    : "M10.7 4.3a1 1 0 0 1 0 1.4L5.4 11H21a1 1 0 1 1 0 2H5.4l5.3 5.3a1 1 0 0 1-1.4 1.4l-7-7a1 1 0 0 1 0-1.4l7-7a1 1 0 0 1 1.4 0Z"} /></svg>
+            </span>
+            <div className="vc-captions-msg-body">
+                <span className="vc-captions-presence-text">
+                    {l.self
+                        ? <b>You</b>
+                        : <b style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</b>}
+                    {joined ? " joined the call" : " left the call"}
+                </span>
+                <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
+            </div>
         </div>
     );
 }
@@ -280,8 +303,17 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                         </div>
                     );
                 }
-                const head = !!query || newDay || divider || !prev || !!prev.event || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
                 const focused = focusKey != null ? l.key === focusKey : focus != null && l.t === focus;
+                if (l.presence) {
+                    return (
+                        <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
+                            {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                            {divider && <NewDivider />}
+                            <PresenceLine l={l} mark={marked} focused={focused} />
+                        </div>
+                    );
+                }
+                const head = !!query || newDay || divider || !prev || !!prev.event || !!prev.presence || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
                 return (
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
@@ -310,7 +342,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
 }
 
 function asText(lines: Line[]) {
-    return lines.map(l => `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.text}${l.message?.attachments.length ? ` [${l.message.attachments.map(a => a.name).join(", ")}]` : ""}`).join("\n");
+    return lines.map(l => l.presence ? `[${timeFmt.format(l.t)}] ${l.self ? "You" : l.name} ${l.presence} the call` : `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.text}${l.message?.attachments.length ? ` [${l.message.attachments.map(a => a.name).join(", ")}]` : ""}`).join("\n");
 }
 
 function copy(lines: Line[]) {
@@ -452,7 +484,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy }: { meta: Sessi
                 setLines(out);
                 // Where you'd read up to: Discord's NEW divider before the first line after it.
                 const readUpTo = (r.meta as { readUpTo?: number; }).readUpTo;
-                setDivider(readUpTo ? out.find(l => !l.event && l.t > readUpTo)?.key ?? null : null);
+                setDivider(readUpTo ? out.find(l => !l.event && !l.presence && l.t > readUpTo)?.key ?? null : null);
                 const content = out.filter(l => !l.event);
                 setCopy(content.length ? content : null);
             },

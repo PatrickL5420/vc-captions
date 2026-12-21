@@ -152,6 +152,20 @@ function notePluginVersion(v) {
 const str = (v, max) => String(v ?? "").slice(0, max);
 const snowflake = v => /^\d{1,20}$/.test(String(v ?? "")) ? String(v) : null;
 
+/** Someone joined or left the call, from the plugin, checked before it's written to disk. */
+function presenceLine(m) {
+    const userId = snowflake(m.userId);
+    if (!userId || (m.presence !== "joined" && m.presence !== "left")) throw new Error("Bad join or leave");
+    return {
+        at: Number.isFinite(m.at) ? m.at : Date.now(),
+        userId,
+        name: str(m.name, 100) || userId,
+        avatar: typeof m.avatar === "string" && /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//.test(m.avatar) ? m.avatar : null,
+        presence: m.presence,
+        self: m.self === true,
+    };
+}
+
 /** A chat message from the plugin, checked and trimmed before it's written to disk. */
 function chatLine(m) {
     const msg = m.message ?? {};
@@ -194,6 +208,7 @@ async function handlePluginRequest(request) {
         case "search": return (await recorder.store.search(String(msg.query ?? ""))) ?? null;
         case "check-update": await checkUpdate(); return updateState();
         case "add-message": return recorder.addMessage(chatLine(msg));
+        case "add-presence": return recorder.addPresence(presenceLine(msg));
         case "adopt-vesktop": {
             // A plugin set up by hand: let the app keep it up to date from now on. setup.mjs
             // closes Vesktop, points it at the app's plugin build and starts it again, so it

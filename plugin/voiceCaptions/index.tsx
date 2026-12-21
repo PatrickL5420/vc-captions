@@ -22,7 +22,7 @@ import { Logger } from "@utils/Logger";
 import { relaunch } from "@utils/native";
 import definePlugin, { makeRange, OptionType, PluginNative } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
-import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, useStateFromStores } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import { GateOptions, SpeakerTap } from "./audio";
 import { getApp, handleAppMessage, setConnected, setRequester, useApp } from "./appstate";
@@ -47,6 +47,11 @@ const settings = definePluginSettings({
     titleBarButton: {
         type: OptionType.BOOLEAN,
         description: "Show the VoiceCaptions button (Live captions and History) in Discord's title bar",
+        default: true,
+    },
+    showJoins: {
+        type: OptionType.BOOLEAN,
+        description: "Show when people join or leave the call (you too) in the Live tab",
         default: true,
     },
     includeCallChat: {
@@ -337,6 +342,7 @@ function scan() {
         void Native.connect(settings.store.appPort, PLUGIN_VERSION);
     }
 
+    presenceLeave(SelectedChannelStore.getVoiceChannelId() ?? null);
     reportVoice();
 
     const wanted = new Map<string, { userId: string; stream: MediaStream; track: MediaStreamTrack; }>();
@@ -388,6 +394,7 @@ function scan() {
         }
         lastCallId = callId;
     }
+    presenceUpdate(callId);
     // "Captions started" / "Captions stopped" dividers: captions on while you're in a call.
     const recording = !!callId && captionsOn;
     if (recording !== segmentOpen) {
@@ -586,6 +593,55 @@ let leftCallId: string | null = null;
 let leftAt = 0;
 let segmentOpen = false;
 const MERGE_MS = 10 * 60_000;
+
+/* Joins and leaves: who's in your call, compared at each scan. */
+let presenceStarted = false;
+let presenceCall: string | null = null;
+let presenceGuild: string | null = null;
+let presenceMembers = new Set<string>();
+
+function addPresence(userId: string, presence: "joined" | "left", self: boolean) {
+    if (!settings.store.showJoins) return;
+    const w = who(userId, presenceGuild);
+    const at = Date.now();
+    captions.presence(userId, w, presence, self, at);
+    // Saved with the call's session by the app.
+    if (getApp().authed) void Native.request("add-presence", { at, userId, name: w.name, avatar: w.avatar, presence, self });
+}
+
+/** Before the app hears you left: "You left the call", so it's saved with that call. */
+function presenceLeave(callId: string | null) {
+    if (!presenceCall || presenceCall === callId) return;
+    const me = UserStore.getCurrentUser()?.id;
+    if (me) addPresence(me, "left", true);
+    presenceCall = null;
+    presenceMembers = new Set();
+}
+
+/** After the app hears which call you're in: "You joined the call", then others coming and going. */
+function presenceUpdate(callId: string | null) {
+    const ids = new Set(callId ? Object.keys(VoiceStateStore.getVoiceStatesForChannel(callId) ?? {}) : []);
+    // When the plugin starts, whoever's there already isn't news.
+    if (!presenceStarted) {
+        presenceStarted = true;
+        presenceCall = callId;
+        presenceGuild = callGuildId();
+        presenceMembers = ids;
+        return;
+    }
+    if (!callId) return;
+    const me = UserStore.getCurrentUser()?.id;
+    if (presenceCall !== callId) {
+        presenceCall = callId;
+        presenceGuild = callGuildId();
+        presenceMembers = ids;
+        if (me) addPresence(me, "joined", true);
+        return;
+    }
+    for (const id of ids) if (id !== me && !presenceMembers.has(id)) addPresence(id, "joined", false);
+    for (const id of presenceMembers) if (id !== me && !ids.has(id)) addPresence(id, "left", false);
+    presenceMembers = ids;
+}
 let lastAppError = "";
 let notRunningSince = 0;
 let notifiedNotRunning = false;
@@ -818,6 +874,9 @@ export default definePlugin({
         clearInterval(noticeTimer);
         stopReadTracking();
         segmentOpen = false;
+        presenceStarted = false;
+        presenceCall = null;
+        presenceMembers = new Set();
         clearInterval(pluginCheckTimer);
         micTestUntil = 0;
         setConnected(false);

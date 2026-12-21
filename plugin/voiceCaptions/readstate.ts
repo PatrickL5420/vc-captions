@@ -51,7 +51,7 @@ function changed() {
     scheduleReport();
 }
 
-const counts = (l: TranscriptLine) => !l.event && l.userId !== config?.myId();
+const counts = (l: TranscriptLine) => !l.event && !l.presence && l.userId !== config?.myId();
 export const isUnread = (l: TranscriptLine) => counts(l) && !readIds.has(l.id);
 export const unreadLines = () => captions.transcript.filter(isUnread);
 export const getDivider = () => dividerId;

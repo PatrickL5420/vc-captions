@@ -141,3 +141,28 @@ test("the open session says whether it's recording right now", async () => {
     assert.equal(s.rec.current(), null);
     s.rec.close();
 });
+
+test("joins and leaves are saved with the call, yours from before captions started too", async () => {
+    const s = setup();
+    const p = (userId, name, presence, self = false) => s.rec.addPresence({ at: s.at(), userId, name, avatar: null, presence, self });
+    assert.equal(p("1", "Mira", "joined"), false, "not in a call: nothing to save");
+    s.call("100");
+    p("9", "Me", "joined", true); // you join; captions aren't on yet
+    p("2", "Jo Park", "joined");
+    s.captions(true);
+    s.say("hello");
+    p("2", "Jo Park", "left");
+    p("9", "Me", "left", true);
+    s.call(null);
+    const id = s.sessions[0];
+    assert.deepEqual(s.lines(id).map(l => l.presence ? `${l.name} ${l.presence}${l.self ? " (you)" : ""}` : l.event ? `[${l.event}]` : l.text),
+        ["Me joined (you)", "Jo Park joined", "[started]", "hello", "Jo Park left", "Me left (you)", "[stopped]"]);
+    assert.match(readFileSync(join(s.root, ...id.split("/"), "transcript.txt"), "utf8"), /Jo Park joined the call/);
+    // A call where captions never ran leaves no session behind.
+    s.call("200");
+    p("9", "Me", "joined", true);
+    s.call(null);
+    await sleep(MERGE + 100);
+    assert.equal(s.sessions.length, 1);
+    s.rec.close();
+});

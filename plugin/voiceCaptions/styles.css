@@ -1042,3 +1042,40 @@ html:not(.vc-captions-docked) .vc-captions-panel {
 .vc-captions-icon-dot {
     fill: var(--status-danger, #f23f43);
 }
+
+/* "Mira joined the call": Discord's system message look, an arrow in the gutter. */
+.vc-captions-presence .vc-captions-msg-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.5rem;
+}
+
+.vc-captions-presence-text {
+    color: var(--text-muted, #949ba4);
+}
+
+.vc-captions-presence-text b {
+    color: var(--header-primary, var(--text-strong, #f2f3f5));
+    font-weight: 500;
+}
+
+.vc-captions-presence time {
+    color: var(--text-muted, #949ba4);
+    font-size: 0.75rem;
+}
+
+.vc-captions-presence .vc-captions-presence-icon {
+    display: flex;
+    justify-content: center;
+    visibility: visible;
+    opacity: 1;
+}
+
+.vc-captions-presence-joined .vc-captions-presence-icon {
+    color: var(--status-positive, #23a55a);
+}
+
+.vc-captions-presence-left .vc-captions-presence-icon {
+    color: var(--status-danger, #f23f43);
+}
