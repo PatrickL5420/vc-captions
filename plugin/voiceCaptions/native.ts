@@ -136,7 +136,7 @@ export function request(_: IpcMainInvokeEvent, cmd: string, args: Record<string,
     });
 }
 
-/** The newest plugin release on GitHub, for the "plugin update available" notice. */
+/** The newest release on GitHub (app and plugin are released together), for the "plugin update available" notice. */
 export async function latestPluginRelease(_: IpcMainInvokeEvent) {
     try {
         const res = await fetch("https://api.github.com/repos/PatrickL5420/vc-captions/releases?per_page=30", {
@@ -150,7 +150,7 @@ export async function latestPluginRelease(_: IpcMainInvokeEvent) {
             return false;
         };
         for (const r of await res.json() as { tag_name?: string; html_url?: string; draft?: boolean; prerelease?: boolean; }[]) {
-            const m = /^plugin-v(\d+\.\d+\.\d+)$/.exec(r.tag_name ?? "");
+            const m = /^app-v(\d+\.\d+\.\d+)$/.exec(r.tag_name ?? "");
             if (!m || r.draft || r.prerelease) continue;
             if (!best || newer(m[1], best.version)) best = { version: m[1], url: r.html_url ?? "" };
         }

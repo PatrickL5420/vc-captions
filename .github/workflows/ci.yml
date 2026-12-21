@@ -355,15 +355,15 @@ jobs:
           echo "All VoiceCaptions patches apply to Discord's current web app."
 
   release:
-    name: Publish releases
-    # On main: release each part whose version (app/package.json, plugin/package.json)
-    # has no release yet. For a plugin-v*/app-v* tag or a release made on GitHub:
-    # attach the files to that release.
+    name: Publish release
+    # On main: one release per version (app/package.json, which the plugin's version must
+    # match), tagged app-v<version>, if it has none yet. For an app-v* tag or a release made
+    # on GitHub: attach the files to that release. Installed copies update from app-v releases.
     needs: [app, plugin, patches]
     if: >-
       !cancelled() && !failure() &&
       (github.event_name == 'push' || github.event_name == 'release') &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/plugin-v') || startsWith(github.ref, 'refs/tags/app-v'))
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -381,52 +381,38 @@ jobs:
         run: |
           set -euo pipefail
 
-          files() { # part version -> files to attach, one per line
-            if [ "$1" = app ]; then
-              echo "artifacts/voicecaptions-windows/VoiceCaptions-Setup-${2#v}.exe"
-              echo "artifacts/voicecaptions-windows/VoiceCaptions-update-$2.tar.gz"
-              echo "artifacts/voicecaptions-windows/VoiceCaptions-update-$2.tar.gz.sha256"
-            else
-              file="vencord-with-voicecaptions-$2.zip"
-              [ -f "$file" ] || (cd artifacts/vencord-with-voicecaptions && zip -qr "../../$file" .)
-              echo "$file"
-            fi
-          }
-
-          title() { [ "$1" = app ] && echo "VoiceCaptions $2" || echo "Plugin $2"; }
-
-          notes() {
-            if [ "$1" = app ]; then
-              echo "Download **VoiceCaptions-Setup-${2#v}.exe** and run it: it installs VoiceCaptions, installs Vesktop if you don't have it, and sets Vesktop up with the VoiceCaptions plugin. Installed copies update themselves (app and plugin) with one click in Discord."
-              # Installed apps read this line and wait for the plugin before updating.
-              min=$(jq -r '.voicecaptions.minPlugin // empty' app/package.json)
-              if [ -n "$min" ]; then echo; echo "Requires plugin $min or newer."; fi
-            else
-              echo "Vencord build with the VoiceCaptions plugin, for setting Vesktop up by hand. The VoiceCaptions installer includes it and does this for you."
-            fi
-          }
-
-          publish() { # tag part version
-            mapfile -t attach < <(files "$2" "$3")
-            ls -la "${attach[@]}"
-            if gh release view "$1" >/dev/null 2>&1; then
-              gh release upload "$1" "${attach[@]}" --clobber
-            else
-              gh release create "$1" --target "$GITHUB_SHA" --title "$(title "$2" "$3")" --notes "$(notes "$2" "$3")" --generate-notes "${attach[@]}"
-            fi
-            echo "Published $1"
-          }
-
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            for part in app plugin; do
-              version="v$(jq -r .version "$part/package.json")"
-              if gh release view "$part-$version" >/dev/null 2>&1; then
-                echo "$part-$version is already released."
-              else
-                publish "$part-$version" "$part" "$version"
-              fi
-            done
+            version="v$(jq -r .version app/package.json)"
+            tag="app-$version"
+            if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already released."; exit 0; fi
           else
             tag="$GITHUB_REF_NAME"
-            publish "$tag" "${tag%%-*}" "${tag#*-}"
+            version="${tag#app-}"
           fi
+
+          # The installer is the download; the update file and checksum are what installed
+          # copies update from; the Vencord build is for setting Vesktop up by hand.
+          zipfile="vencord-with-voicecaptions-$version.zip"
+          (cd artifacts/vencord-with-voicecaptions && zip -qr "../../$zipfile" .)
+          attach=(
+            "artifacts/voicecaptions-windows/VoiceCaptions-Setup-${version#v}.exe"
+            "artifacts/voicecaptions-windows/VoiceCaptions-update-$version.tar.gz"
+            "artifacts/voicecaptions-windows/VoiceCaptions-update-$version.tar.gz.sha256"
+            "$zipfile"
+          )
+          ls -la "${attach[@]}"
+
+          notes="Download **VoiceCaptions-Setup-${version#v}.exe** and run it. It installs VoiceCaptions, installs Vesktop if you don't have it, and sets Vesktop up with the VoiceCaptions plugin. After that, VoiceCaptions updates itself and the plugin with one click in Discord.
+
+          The other files are used by those updates (\`VoiceCaptions-update-…\`), or are for setting Vesktop up by hand (\`vencord-with-voicecaptions-….zip\`)."
+          notes=$(printf '%s\n' "$notes" | sed 's/^          //')
+          # Installed apps read this line and wait for the plugin before updating.
+          min=$(jq -r '.voicecaptions.minPlugin // empty' app/package.json)
+          if [ -n "$min" ]; then notes="$notes"$'\n\n'"Requires plugin $min or newer."; fi
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${attach[@]}" --clobber
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "VoiceCaptions ${version#v}" --notes "$notes" --generate-notes --latest "${attach[@]}"
+          fi
+          echo "Published $tag"

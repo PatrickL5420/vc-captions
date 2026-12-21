@@ -82,7 +82,7 @@ Turn off **Save sessions** to keep nothing. Uninstalling VoiceCaptions leaves `%
 
 The installer sets this up: it puts a Vencord build that includes the plugin in `%LOCALAPPDATA%\Programs\VoiceCaptions\vencord`, sets Vesktop's **Vencord Location** (Settings, Vesktop Settings, Developer Options) to it, and switches the plugin on. Uninstalling VoiceCaptions sets Vesktop back to its own Vencord. Vencord itself then updates with VoiceCaptions releases (CI rebuilds against the latest Vencord every week) instead of by itself.
 
-To set it up by hand instead (for example with your own Vencord build): download `vencord-with-voicecaptions-….zip` from the latest **Plugin** release, unzip it, set Vesktop's **Vencord Location** to that folder, restart Vesktop and turn on **VoiceCaptions** under **Vencord**, **Plugins**. Plugin updates are then up to you; Discord tells you when there's a new one.
+To set it up by hand instead (for example with your own Vencord build): download `vencord-with-voicecaptions-….zip` from the latest release, unzip it, set Vesktop's **Vencord Location** to that folder, restart Vesktop and turn on **VoiceCaptions** under **Vencord**, **Plugins**. Plugin updates are then up to you; Discord tells you when there's a new one.
 
 ### The Transcribe button
 
@@ -109,7 +109,7 @@ VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app
 - In a call with the app not running: **Start captions** (once per Discord session).
 - The app stops while captions are on: a message.
 - A new app version: click to update, then to restart. If it needs a newer plugin, you're told to update the plugin first.
-- A new plugin version: a link to the download (checked twice a day). Plugin updates aren't automatic: replace your Vencord folder with the new zip and restart Vesktop.
+- A new plugin version, if you set the plugin up by hand: a link to the download (checked twice a day). Replace your Vencord folder with the new zip and restart Vesktop. (Set up by the installer, the plugin updates with the app.)
 
 ### Plugin settings
 
@@ -210,13 +210,12 @@ Then point Vesktop's Vencord Location at Vencord's `dist` folder.
 - **App:** runs the tests on Windows (two speakers at once through the local model, Nemotron, accurate finals with Parakeet, the plugin's requests and its key check, sessions and search, the Transcribe button, updates that wait for a newer plugin, the updater, the status port's checks, and a mock Deepgram). Then it packages the app with Node.js and the plugin's Vencord build, builds the installer, and checks that it installs (downloading and installing Vesktop and pointing it at the plugin build), starts in the background through its launcher, marks itself as working, rolls back from a deliberately broken version, replaces the 0.3.0 launcher only after it has exited, and uninstalls (giving Vesktop its own Vencord back).
 - **Plugin:** builds the plugin into the latest Vencord and checks it's included. Then it runs Vencord's own patch tester, which loads Discord's current web app and checks that each of the plugin's hooks into Discord still matches. The weekly run catches Discord and Vencord changes that break it. "Run workflow" on the Actions tab can build against a specific Vencord version.
 
-To release, raise the version and push to `main`:
+The app and plugin are released together, as one release. To release, raise the version in `app/package.json`, `plugin/package.json` and `plugin/voiceCaptions/version.ts` (CI checks they match) and push to `main`. After the tests and builds pass, CI publishes **VoiceCaptions 2.0.1** (tag `app-v2.0.1`) with:
 
-| Part | Version lives in | Tag | Release contains |
-|---|---|---|---|
-| App | `app/package.json` | `app-v0.4.0` | `VoiceCaptions-Setup-0.4.0.exe`, and `VoiceCaptions-update-v0.4.0.tar.gz` with its `.sha256` for installed copies to update from |
-| Plugin | `plugin/package.json` | `plugin-v0.4.0` | `vencord-with-voicecaptions-v0.4.0.zip` |
+- `VoiceCaptions-Setup-2.0.1.exe`: the download;
+- `VoiceCaptions-update-v2.0.1.tar.gz` and its `.sha256`: what installed copies update from;
+- `vencord-with-voicecaptions-v2.0.1.zip`: the plugin's Vencord build, for setting Vesktop up by hand.
 
-After the tests and builds pass, CI publishes a release for each part whose version has none yet. Pushes that don't change a version publish nothing. Creating a release by hand with one of these tags also works; CI attaches the files.
+Pushes that don't change the version publish nothing. Creating a release by hand with an `app-v` tag also works; CI attaches the files.
 
 Installed apps look for the newest `app-v` release that isn't a draft or prerelease and has an update file and checksum.
