@@ -32,6 +32,7 @@ import { channelContextMenu, configureWatch, onMessageCreate, WatchedChannels } 
 import { CaptionOverlay } from "./overlay";
 import { configureRead, resetRead, startReadTracking, stopReadTracking } from "./readstate";
 import { configureInline, onTilesChanged, TileCaption } from "./inline";
+import { canRecord, endUtterance, recordAudio, stopPlayback, stopRecording } from "./voice";
 import { configurePanel, restoreMembers, setPanelOpen, TranscriptButton } from "./panel";
 import { PLUGIN_VERSION } from "./version";
 
@@ -249,6 +250,12 @@ function avatarUrl(userId: string, guildId = callGuildId()) {
     }
 }
 
+/** Recording voice: turned on in the app's settings, captions on, and this Discord can encode Opus. */
+function recordingVoice() {
+    const app = getApp();
+    return captionsOn && app.authed && app.settings?.recordAudio === true && canRecord();
+}
+
 /** Name, role colour and avatar, looked up at most every few seconds per person and server. */
 const whoCache = new Map<string, { at: number; who: Who; }>();
 function who(userId: string, guildId = callGuildId()): Who {
@@ -304,8 +311,11 @@ function startTap(key: string, userId: string, stream: MediaStream, track: Media
                 void Native.sendControl({ type: "name", userId, name: w.name, avatar: w.avatar });
             }
             void Native.sendAudio(userId, new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+            // Recording voice (opt-in): the same audio, kept as a clip per utterance.
+            if (recordingVoice()) recordAudio(key, userId, pcm);
         },
         onUtteranceEnd: () => {
+            endUtterance(key);
             if (appConnected) void Native.sendControl({ type: "utterance-end", userId });
         },
     });
@@ -317,6 +327,7 @@ function stopTap(key: string) {
     if (!entry) return;
     entry.tap.close();
     taps.delete(key);
+    endUtterance(key);
     if (appConnected) void Native.sendControl({ type: "user-left", userId: entry.userId });
 }
 
@@ -744,10 +755,19 @@ async function toggleTranscribe() {
     }
 }
 
-function TranscribeIcon({ on, busy }: { on: boolean; busy: boolean; }) {
+/** The Transcribe button's icon: green while captions are on, with a red dot while voice is recorded. */
+function TranscribeIcon({ on, busy, rec }: { on: boolean; busy: boolean; rec: boolean; }) {
     return (
         <svg width="20" height="20" viewBox="0 0 24 24" style={{ opacity: busy ? 0.55 : 1 }}>
+            {rec && (
+                <mask id="vc-captions-rec-mask">
+                    <rect width="24" height="24" fill="white" />
+                    <circle cx="20" cy="4" r="5.5" fill="black" />
+                </mask>
+            )}
+            {rec && <circle cx="20" cy="4" r="3.75" fill="var(--status-danger, #f23f43)" />}
             <path
+                mask={rec ? "url(#vc-captions-rec-mask)" : undefined}
                 fill={on ? "var(--status-positive)" : "currentColor"}
                 d="M4 4h16a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1H4Zm2 4.5A2.5 2.5 0 0 1 8.5 8h1a1 1 0 0 1 0 2h-1a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 .5.5h1a1 1 0 1 1 0 2h-1A2.5 2.5 0 0 1 6 13.5v-3Zm7 0A2.5 2.5 0 0 1 15.5 8h1a1 1 0 1 1 0 2h-1a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 .5.5h1a1 1 0 1 1 0 2h-1a2.5 2.5 0 0 1-2.5-2.5v-3Z"
             />
@@ -763,13 +783,15 @@ function TranscribeButton(props: { nameplate?: unknown; }) {
         return () => void listeners.delete(listener);
     }, []);
     const { showButton } = settings.use(["showButton"]);
+    useApp();
     if (!running || !showButton) return null;
 
     const busy = !!pendingStart && !captionsOn;
+    const rec = recordingVoice();
     return (
         <PanelButton
-            tooltipText={captionsOn ? "Stop transcribing" : busy ? (appConnected ? "Starting captions…" : "Opening VoiceCaptions…") : "Transcribe"}
-            icon={() => <TranscribeIcon on={captionsOn} busy={busy} />}
+            tooltipText={captionsOn ? (rec ? "Stop transcribing (recording voice)" : "Stop transcribing") : busy ? (appConnected ? "Starting captions…" : "Opening VoiceCaptions…") : "Transcribe"}
+            icon={() => <TranscribeIcon on={captionsOn} busy={busy} rec={rec} />}
             role="switch"
             aria-checked={captionsOn}
             plated={props?.nameplate != null}
@@ -919,6 +941,8 @@ export default definePlugin({
     stop() {
         if (!running) return;
         running = false;
+        stopRecording();
+        stopPlayback();
         clearInterval(scanTimer);
         clearInterval(drainTimer);
         clearInterval(noticeTimer);

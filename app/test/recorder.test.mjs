@@ -13,11 +13,11 @@ const MERGE = 300;
 const GRACE = 120;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function setup() {
+function setup({ recordAudio = () => false } = {}) {
     const root = mkdtempSync(join(tmpdir(), "vcc-rec-"));
     const service = new EventEmitter();
     service.state = "stopped";
-    const rec = new Recorder(service, root, { mergeMs: MERGE, graceMs: GRACE });
+    const rec = new Recorder(service, root, { mergeMs: MERGE, graceMs: GRACE, recordAudio });
     const sessions = [];
     rec.on("session", s => { if (s && !sessions.includes(s.id)) sessions.push(s.id); });
     let t = Date.now();
@@ -182,5 +182,24 @@ test("mutes, deafens, streams and cameras are saved like joins", async () => {
     assert.match(txt, /Jo Park started streaming/);
     assert.match(txt, /Jo Park turned on their camera/);
     assert.match(txt, /You turned off your camera/);
+    s.rec.close();
+});
+
+test("recorded clips are kept only with recording on, in a call, while captions record", () => {
+    let on = false;
+    const s = setup({ recordAudio: () => on });
+    const clip = () => s.rec.addClip({ userId: "1", start: s.at(), end: s.at(), data: Buffer.from("ogg") });
+    s.call("100");
+    s.captions(true);
+    assert.equal(clip(), null, "recording voice is off");
+    on = true;
+    s.say("hello");
+    const kept = clip();
+    assert.ok(kept && kept.session === s.sessions[0] && /^\d+-1\.ogg$/.test(kept.file));
+    s.captions(false);
+    assert.ok(clip(), "the last utterance, finishing just after captions stop, still belongs to the call");
+    s.call(null);
+    assert.equal(clip(), null, "not in a call");
+    assert.equal(s.rec.store.readClips(s.sessions[0]).length, 2);
     s.rec.close();
 });

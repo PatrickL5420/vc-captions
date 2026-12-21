@@ -21,6 +21,11 @@ export const DEFAULTS = {
     checkUpdates: true,
     punctuation: true, // local models: add punctuation and capitals (small extra download)
     accurateFinals: false, // local models: Parakeet transcribes each finished sentence again (large download)
+    // Recording voice: a clip per utterance saved with the call, to play back. Off unless
+    // turned on; old audio is deleted after audioKeepDays, or oldest first past audioMaxMB.
+    recordAudio: false,
+    audioKeepDays: 30,
+    audioMaxMB: 2048,
 };
 
 export function loadSettings() {

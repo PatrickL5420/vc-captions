@@ -19,6 +19,7 @@ import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
 import { Icon } from "./icons";
+import { Clip, clipFor, play, stopPlayback, useLiveClips, usePlayback } from "./voice";
 import { jumpToLine, RecapBanner, RecapCard, RecapState, SelectionRecap, useRecap } from "./recap";
 
 // The same title bar button Vencord's own toolbox uses.
@@ -337,10 +338,23 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
 /** Lines as chat messages: one header per person per 5 minutes, like Discord. query: the
  * lines are filtered by it (each gets a header); mark: highlighted without filtering.
  * focusKey: the line to show and scroll to. */
-function Messages({ lines, query = "", mark = "", focus = null, focusKey = null, dividerKey = null }: { lines: Line[]; query?: string; mark?: string; focus?: number | null; focusKey?: Line["key"] | null; dividerKey?: string | number | null; }) {
+function Messages({ lines, query = "", mark = "", focus = null, focusKey = null, dividerKey = null, clips }: { lines: Line[]; query?: string; mark?: string; focus?: number | null; focusKey?: Line["key"] | null; dividerKey?: string | number | null; clips?: Clip[]; }) {
     const focusRef = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => { focusRef.current?.scrollIntoView({ block: "center" }); }, [focus, focusKey, lines.length > 0]);
     const marked = query || mark;
+    // Recorded voice: the clip each caption came from, for its play buttons.
+    const playing = usePlayback();
+    const clipOf = (l: Line) => clips?.length && l.userId && !l.message && !l.presence && !l.event ? clipFor(clips, l.userId, l.t) : null;
+    const playFrom = (i: number) => {
+        const seen = new Set<string>();
+        const list: Clip[] = [];
+        for (const l of lines.slice(i)) {
+            const c = clipOf(l);
+            if (c && !seen.has(c.file)) { seen.add(c.file); list.push(c); }
+        }
+        list.sort((a, b) => a.start - b.start);
+        void play(list).catch(e => showToast({ text: `Couldn't play that: ${e instanceof Error ? e.message : e}`, variant: "critical" }));
+    };
     let prevDay = "";
     return (
         <>
@@ -368,12 +382,21 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                         </div>
                     );
                 }
+                const clip = clipOf(l);
                 const head = !!query || newDay || divider || !prev || !!prev.event || !!prev.presence || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
                 return (
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
                         {divider && <NewDivider />}
-                        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus"].filter(Boolean).join(" ")}>
+                        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus", clip && playing?.file === clip.file && "vc-captions-msg-playing"].filter(Boolean).join(" ")}>
+                            {clip && (
+                                <div className="vc-captions-msg-tools">
+                                    {playing?.file === clip.file
+                                        ? <button type="button" className="vc-captions-icon-btn" title="Stop" aria-label="Stop playing" onClick={stopPlayback}><Icon name="stop" /></button>
+                                        : <button type="button" className="vc-captions-icon-btn" title="Play" aria-label="Play this" onClick={() => void play([clip]).catch(e => showToast({ text: `Couldn't play that: ${e instanceof Error ? e.message : e}`, variant: "critical" }))}><Icon name="play" /></button>}
+                                    <button type="button" className="vc-captions-icon-btn" title="Play from here" aria-label="Play from here" onClick={() => playFrom(i)}><Icon name="playFrom" /></button>
+                                </div>
+                            )}
                             {head
                                 ? <Avatar name={l.name} avatar={l.avatar} />
                                 : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
@@ -461,6 +484,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
         [all.length, all[all.length - 1], q]
     );
     const live = [...store.speakers.values()].filter(s => s.interim);
+    const liveClips = useLiveClips();
     // Keeps showing the newest lines; the divider and bar show what's new.
     const scroll = useStickyScroll(store.version);
     useRowVisibility(scroll.ref);
@@ -496,7 +520,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
                 {!all.length && !live.length && <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>}
                 {!!all.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{query.trim()}”.</div>}
-                <Messages lines={shown} query={q} dividerKey={q ? null : read.divider} />
+                <Messages lines={shown} query={q} dividerKey={q ? null : read.divider} clips={liveClips} />
                 {!q && live.map(s => (
                     <div key={`live-${s.userId}`} className="vc-captions-msg vc-captions-msg-head vc-captions-msg-live">
                         <Avatar name={s.name} avatar={s.avatar} />
@@ -518,7 +542,12 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
 /** One past call, opened from History. */
 function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings }: { meta: SessionMeta; focus: number | null; query?: string; onBack(): void; setCopy(lines: Line[] | null): void; onOpenSettings(): void; }) {
     const [lines, setLines] = useState<Line[] | null>(null);
+    const [clips, setClips] = useState<Clip[]>([]);
     const scroller = useRef<HTMLDivElement>(null);
+    const deleteAudio = () => {
+        stopPlayback();
+        void ask("delete-audio", { id: meta.id }).then(() => { setClips([]); showToast({ text: "Deleted this call's recordings", variant: "success" }); }, e => showToast({ text: e.message, variant: "critical" }));
+    };
     // Recap: the whole call, or lines you select.
     // The whole-call recap is kept with the call (recap.json in its folder): it opens minimised
     // as a banner next time. A recap of selected lines is shown over it and isn't kept.
@@ -567,7 +596,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
     const [error, setError] = useState("");
     useEffect(() => {
         let gone = false;
-        ask<{ meta: SessionMeta; lines: SessionLine[]; recap?: (Pick<RecapState, "title" | "style" | "parts" | "covered" | "total">) | null; }>("load-session", { id: meta.id }).then(
+        ask<{ meta: SessionMeta; lines: SessionLine[]; recap?: (Pick<RecapState, "title" | "style" | "parts" | "covered" | "total">) | null; clips?: Omit<Clip, "session">[]; }>("load-session", { id: meta.id }).then(
             r => {
                 if (gone) return;
                 const avatars = r.meta.avatars ?? {};
@@ -582,6 +611,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                     message: l.message ? { ...l.message, content: l.text ?? "" } : undefined,
                 }));
                 setLines(out);
+                setClips((r.clips ?? []).map(c => ({ ...c, session: meta.id })));
                 // A recap saved with the call: shown as a banner until you open it.
                 if (r.recap?.parts?.length) {
                     savedJson.current = JSON.stringify({ style: r.recap.style, title: r.recap.title, covered: r.recap.covered, total: r.recap.total, parts: r.recap.parts });
@@ -609,6 +639,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                 </div>
                 <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Recap: every topic in this call" aria-label="Recap this call" disabled={!lines?.length} onClick={wholeCall}><Icon name="sparkles" size={20} /></button>
                 <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Open this call's folder" aria-label="Open this call's folder" onClick={() => void openFolder("session", meta.id).catch(e => showToast({ text: e.message, variant: "critical" }))}><Icon name="folder" size={20} /></button>
+                {clips.length > 0 && <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg vc-captions-icon-danger" title="Delete this call's recordings (its captions stay)" aria-label="Delete this call's recordings" onClick={deleteAudio}><Icon name="trash" size={20} /></button>}
             </div>
             <div className="vc-captions-panel-search vc-captions-find">
                 <Icon name="search" className="vc-captions-search-icon" />
@@ -642,7 +673,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                     {error && <div className="vc-captions-panel-empty">{error}</div>}
                     {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
                     {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
-                    {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} />}
+                    {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} clips={clips} />}
                 </div>
             </div>
         </>

@@ -117,6 +117,12 @@ Click a point to go to where it was said. Along with what was said, Recap gets s
 
 (Checked December 2026; these change.) A long stretch is recapped from the start, a few thousand words at a time: the recap says how far it got, and **Continue** adds the next part underneath. Continue sends the points so far along with the next lines, so a topic that was cut off between parts is picked up and built on.
 
+### Recording voice
+
+Off unless you turn it on (VoiceCaptions' settings, **Recording voice**). Then each person's words are also kept as audio with the call, so you can play any caption back: hover a caption line for ▶ (that line) or the double arrow (play from there on, line after line). While it's on, the Transcribe button has a red dot. Recording people can need their permission where you live: tell people in the call.
+
+How it works: the plugin already hears each person separately for captions. It compresses each utterance with Discord's own Opus encoder (about 24 kbps, so roughly 11 MB per hour of talking; silence isn't recorded) and the app saves it in the call's `audio/` folder as a standard `.ogg` file, listed in `clips.jsonl`. Nothing leaves your PC (Recap still only sends text). Recordings are kept for 30 days and within 2 GB by default (both can be changed); past that the oldest calls' recordings are deleted first, and their captions stay. A saved call's bin icon (next to the folder) deletes its recordings.
+
 ### Settings in Discord
 
 VoiceCaptions' plugin settings (Vencord, Plugins, VoiceCaptions) include the app's settings: This PC or Deepgram, models with download progress, Punctuation, Accurate finals, the Deepgram key, Save sessions, captions on when the app starts, updates, **Test microphone**, **Open log folder** and **Copy diagnostics**. They need app 0.6 or newer; the plugin connects to it with a key the app keeps in its data folder, so other programs can't change your settings.

@@ -163,6 +163,12 @@ test("with the app's token, the plugin reads and changes settings", async () => 
     assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).groqKey, "gsk_plugin-5432");
     await p.ask("save", { clearRecapKey: true, settings: {} });
     assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).groqKey, "");
+    // Recorded voice is off unless turned on: a clip isn't kept. A malformed one is refused.
+    const clip = { userId: "123456789012345678", start: Date.now() - 2000, end: Date.now(), data: Buffer.from([1, 2, 3]).toString("base64"), sizes: [3], durations: [20000] };
+    assert.equal((await p.ask("add-clip", clip)).result, null);
+    assert.equal((await p.ask("add-clip", { ...clip, sizes: [5] })).ok, false);
+    assert.equal((await p.ask("read-clip", { id: "2000/2000-01-01/x", file: "../../settings.json" })).ok, false);
+    assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).recordAudio ?? false, false);
     const noKey = await p.ask("recap", { lines: [{ t: Date.now(), name: "Mira", text: "hello" }] });
     assert.equal(noKey.ok, false);
     assert.match(noKey.error, /Groq API key/);

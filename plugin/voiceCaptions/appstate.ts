@@ -25,6 +25,10 @@ export interface AppSettings {
     recapKeys?: Record<string, string>;
     hasRecapKey?: boolean;
     recapKeyHint?: string;
+    /** Recording voice: a clip per utterance saved with the call, and its limits. */
+    recordAudio?: boolean;
+    audioKeepDays?: number;
+    audioMaxMB?: number;
 }
 
 export interface Download {

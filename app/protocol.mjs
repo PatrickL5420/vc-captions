@@ -22,7 +22,10 @@
 //           before?: [earlier points, for Continue] }:
 //           a few bullet points by a model on Groq or Gemini (settings.recapProvider), from
 //           the first line, answered with { bullets: [{ text, lines: [indexes] }], model,
-//           next: index to carry on from, or null when it covered every line }), "folder-path" ({ which: "session" (with id) | "sessions" |
+//           next: index to carry on from, or null when it covered every line }), "add-clip" ({ userId, start, end, data: base64 Opus packets, sizes, durations }:
+//           a recorded utterance, saved as .ogg with the call when recording voice is on;
+//           answered with { session, file, ... } or null), "read-clip" ({ id, file }:
+//           { data: base64 .ogg }), "delete-audio" ({ id }), "folder-path" ({ which: "session" (with id) | "sessions" |
 //           "logs" | "data" }: answered with { path }, for the plugin to open), "save-recap" ({ id, recap }: keep a call's recap with it), "delete-recap" ({ id }),
 //           "mark-read" ({ t }: read up to)
 //

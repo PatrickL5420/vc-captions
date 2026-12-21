@@ -105,3 +105,25 @@ test("a call's recap is saved with it (plus a readable copy), read back, and del
     assert.equal(store.readRecap(id), null);
     assert.equal(existsSync(join(store.dirFor(id), "recap.txt")), false);
 });
+
+test("recorded voice: clips are saved with a call, read back, deleted, and kept within limits", () => {
+    const store = fresh();
+    const day = 86_400_000, now = Date.UTC(2026, 5, 1);
+    const call = start => { const s = store.create({ channel: { id: "1", name: "General", guildId: "2", guildName: "Owls" }, start }); store.end(s, start + 60_000); store.flush(s); return s; };
+    const old = call(now - 40 * day), mid = call(now - 5 * day), recent = call(now - 1 * day);
+    const ogg = n => Buffer.alloc(n, 1);
+    for (const s of [old, mid, recent]) {
+        store.addClip(s, { userId: "42", start: s.meta.start + 1000, end: s.meta.start + 3000, data: ogg(1000) });
+        store.flush(s);
+    }
+    assert.deepEqual(store.readClips(mid.meta.id).map(c => c.file), [`${mid.meta.start + 1000}-42.ogg`]);
+    assert.equal(store.readClip(mid.meta.id, `${mid.meta.start + 1000}-42.ogg`).length, 1000);
+    assert.throws(() => store.readClip(mid.meta.id, "../session.json"), /Bad clip/);
+    // Older than 30 days: deleted. Then oldest first past the size limit (1,500 bytes): mid.
+    assert.equal(store.pruneAudio({ keepDays: 30, maxBytes: 1500, keep: recent.meta.id, now }), 2);
+    assert.deepEqual([old, mid, recent].map(s => store.readClips(s.meta.id).length), [0, 0, 1]);
+    // The captions stay; deleting a call's audio by hand works too.
+    assert.ok(existsSync(join(store.dirFor(old.meta.id), "session.json")));
+    store.deleteAudio(recent.meta.id);
+    assert.equal(store.readClips(recent.meta.id).length, 0);
+});

@@ -27,6 +27,7 @@ import { downloadModel, EXTRAS, isInstalled, modelDir, MODELS, PARAKEET, PUNCTUA
 import { APP_DIR, DATA_DIR, migrateOldData, SESSIONS_DIR, SETTINGS_FILE } from "./core/paths.mjs";
 import { Recorder } from "./core/recorder.mjs";
 import { CaptionService } from "./core/service.mjs";
+import { oggOpus } from "./core/ogg.mjs";
 import { PROVIDERS, recap } from "./core/recap.mjs";
 import { PRESENCE_TEXT } from "./core/sessions.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
@@ -99,6 +100,7 @@ function pluginBuild() {
 service.helloExtra = pluginBuild;
 const recorder = new Recorder(service, SESSIONS_DIR, {
     enabled: () => settings.saveSessions,
+    recordAudio: () => settings.recordAudio === true,
     engineName: () => service.engine?.name ?? null,
 });
 const downloads = new Map(); // model id -> { received, total, controller, error }
@@ -186,6 +188,38 @@ async function runRecap(msg) {
     };
 }
 
+/**
+ * A recorded utterance from the plugin: Opus packets (base64, back to back, with each one's
+ * size and length in microseconds), checked and written as an Ogg Opus file.
+ */
+function clipFrom(m) {
+    const userId = snowflake(m.userId);
+    const start = Number(m.start), end = Number(m.end);
+    if (!userId || !Number.isFinite(start) || !Number.isFinite(end) || end < start) throw new Error("Bad clip");
+    const data = Buffer.from(String(m.data ?? ""), "base64");
+    const sizes = Array.isArray(m.sizes) ? m.sizes.map(Number) : [];
+    const durations = Array.isArray(m.durations) ? m.durations.map(Number) : [];
+    // At most about 2 minutes, at most 1 MB.
+    if (!sizes.length || sizes.length > 6000 || data.length > 1_000_000 || sizes.length !== durations.length) throw new Error("Bad clip");
+    if (sizes.some(n => !Number.isInteger(n) || n <= 0 || n > 1275) || sizes.reduce((a, n) => a + n, 0) !== data.length) throw new Error("Bad clip");
+    const packets = [];
+    let off = 0;
+    for (const n of sizes) { packets.push(data.subarray(off, off + n)); off += n; }
+    return { userId, start: Math.round(start), end: Math.round(end), data: oggOpus(packets, durations.map(d => Math.min(Math.max(d, 2500), 120_000))) };
+}
+
+/** Keeps recorded voice within the limits in settings (not the call in progress). */
+function pruneAudio() {
+    try {
+        const removed = recorder.store.pruneAudio({
+            keepDays: Number(settings.audioKeepDays) || 0,
+            maxBytes: (Number(settings.audioMaxMB) || 0) * 1024 * 1024,
+            keep: recorder.current()?.id ?? null,
+        });
+        if (removed) log(`Deleted recorded voice from ${removed} older call(s), to keep within the limits`);
+    } catch (e) { log(`Couldn't tidy recorded voice: ${e.message}`); }
+}
+
 /** Someone joined, left, muted, started streaming... in the call, from the plugin, checked before it's written to disk. */
 function presenceLine(m) {
     const userId = snowflake(m.userId);
@@ -237,7 +271,7 @@ async function handlePluginRequest(request) {
             const live = recorder.current();
             const meta = live?.id === msg.id ? live : recorder.store.list().find(x => x.id === msg.id);
             if (!meta) throw new Error("That session isn't there any more.");
-            return { meta, lines: recorder.store.read(msg.id), recap: recorder.store.readRecap(msg.id) };
+            return { meta, lines: recorder.store.read(msg.id), recap: recorder.store.readRecap(msg.id), clips: recorder.store.readClips(msg.id) };
         }
         // Where a folder is, for the plugin to open: Vesktop is in front, so Windows brings the
         // window it opens forward (one opened by this background app stays behind Discord).
@@ -250,6 +284,10 @@ async function handlePluginRequest(request) {
             mkdirSync(path, { recursive: true });
             return { path };
         }
+        // Recorded voice: a clip per utterance from the plugin, and playing one back.
+        case "add-clip": return recorder.addClip(clipFrom(msg));
+        case "read-clip": return { data: recorder.store.readClip(String(msg.id ?? ""), String(msg.file ?? "")).toString("base64") };
+        case "delete-audio": return recorder.store.deleteAudio(String(msg.id ?? ""));
         // A call's recap from History, kept in its folder (recap.json and recap.txt).
         case "save-recap": return recorder.store.saveRecap(String(msg.id ?? ""), msg.recap);
         case "delete-recap": return recorder.store.deleteRecap(String(msg.id ?? ""));
@@ -554,6 +592,7 @@ async function handleCommand(msg) {
             const oldPort = settings.port;
             const old = { punctuation: settings.punctuation, accurateFinals: settings.accurateFinals };
             settings = { ...DEFAULTS, ...saveSettings(next) };
+            if ("audioKeepDays" in changes || "audioMaxMB" in changes) pruneAudio();
             broadcast({ type: "settings", settings: publicSettings() });
             const refineChanged = settings.accurateFinals !== old.accurateFinals;
             if (settings.punctuation !== old.punctuation || refineChanged || "engine" in changes) applyExtras({ refine: refineChanged });
@@ -660,6 +699,9 @@ http.listen(statusPort, "127.0.0.1", async () => {
     const recovered = recorder.store.recover();
     if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);
     try { cleanOldVersions(); } catch (e) { log(`Couldn't remove old versions: ${e.message}`); }
+    // Recorded voice stays within its limits: now, and every few hours.
+    pruneAudio();
+    setInterval(pruneAudio, 6 * 60 * 60 * 1000).unref();
     if (pluginDir) {
         try {
             if (syncVencord(join(APP_DIR, "vencord"), pluginDir, VERSION)) log(`Installed the Discord plugin ${VERSION}; it's used when Discord restarts`);

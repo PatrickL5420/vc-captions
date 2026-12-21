@@ -11,6 +11,7 @@ import { showToast, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
 import { AppModel, ask, getApp, openFolder, useApp } from "./appstate";
+import { canRecord } from "./voice";
 
 /** Set by index.tsx, so these screens can start the app or run the mic test. */
 export const actions = {
@@ -174,6 +175,36 @@ function KeyField({ field, clearFlag, clearValue = true, hasKey, hint, placehold
     );
 }
 
+/** Recording voice: off unless turned on, with what it means and how long it's kept. */
+function RecordingVoice() {
+    const s = useApp().settings!;
+    const supported = canRecord();
+    const choose = (label: string, value: number, options: [number, string][], key: "audioKeepDays" | "audioMaxMB") => (
+        <label className="vc-captions-row">
+            <span className="vc-captions-row-text"><span>{label}</span></span>
+            <select className="vc-captions-select" value={value} disabled={!s.recordAudio} onChange={e => void save({ [key]: Number(e.currentTarget.value) })}>
+                {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+        </label>
+    );
+    return (
+        <>
+            <Toggle
+                label="Record voice to play back"
+                note={supported
+                    ? "Keeps each person's words as audio with the call, so you can play any caption back. It stays on this PC. Recording people can need their permission where you live: tell people in the call. A red dot on the Transcribe button shows while it's on."
+                    : "This version of Discord can't compress audio for recording."}
+                checked={!!s.recordAudio && supported}
+                disabled={!supported}
+                onChange={v => void save({ recordAudio: v })}
+            />
+            {choose("Keep recordings for", s.audioKeepDays ?? 30, [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "A year"], [0, "Until there's no room"]], "audioKeepDays")}
+            {choose("Room for recordings", s.audioMaxMB ?? 2048, [[512, "512 MB"], [1024, "1 GB"], [2048, "2 GB"], [5120, "5 GB"], [10240, "10 GB"]], "audioMaxMB")}
+            <p className="vc-captions-note">About 11 MB per hour of talking. Past these, the oldest calls' recordings are deleted first; their captions stay.</p>
+        </>
+    );
+}
+
 function DeepgramKey() {
     const s = useApp().settings!;
     return <KeyField field="deepgramKey" clearFlag="clearKey" hasKey={s.hasKey} hint={s.keyHint} placeholder="Paste a Deepgram API key"
@@ -277,6 +308,9 @@ export function AppSettingsPanel() {
             <h3>Recap</h3>
             <p className="vc-captions-note">Recap writes a few short points about what you missed: click Recap on the "new messages" bar, or select some lines and click Recap. It uses a free cloud model, so the lines you recap are sent to the service you choose.</p>
             <RecapService />
+
+            <h3>Recording voice</h3>
+            <RecordingVoice />
 
             <h3>Sessions</h3>
             <Toggle label="Save sessions" note="Keeps each call's transcript on this PC, for the History tab." checked={s.saveSessions} onChange={v => void save({ saveSessions: v })} />

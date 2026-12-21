@@ -1379,3 +1379,45 @@ button.vc-captions-recap-point:hover {
     width: 2rem;
     height: 2rem;
 }
+
+/* Recorded voice: play buttons on a caption line, shown on hover like Discord's message tools. */
+.vc-captions-msg {
+    position: relative;
+}
+
+.vc-captions-msg-tools {
+    position: absolute;
+    top: -0.75rem;
+    right: 1rem;
+    z-index: 1;
+    display: none;
+    gap: 0.125rem;
+    padding: 0.125rem;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 10%));
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-surface-higher, var(--background-floating, #111214));
+    box-shadow: var(--shadow-low, 0 2px 6px rgb(0 0 0 / 18%));
+}
+
+.vc-captions-msg:hover > .vc-captions-msg-tools,
+.vc-captions-msg-playing > .vc-captions-msg-tools {
+    display: flex;
+}
+
+.vc-captions-msg-playing {
+    background: color-mix(in srgb, var(--brand-500, #5865f2) 10%, transparent);
+}
+
+.vc-captions-select {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--input-border-default, transparent);
+    border-radius: var(--radius-sm, 4px);
+    background: var(--input-background-default, var(--background-base-lowest, #1e1f22));
+    color: var(--text-default, var(--text-normal, #dbdee1));
+    font: inherit;
+    font-size: 0.875rem;
+}
+
+.vc-captions-select:disabled {
+    opacity: 0.5;
+}

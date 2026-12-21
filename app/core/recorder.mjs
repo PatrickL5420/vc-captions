@@ -23,10 +23,11 @@ const MERGE_MS = 10 * 60_000;
 const FLUSH_MS = 2000;
 
 export class Recorder extends EventEmitter {
-    constructor(service, root, { enabled = () => true, engineName = () => null, mergeMs = MERGE_MS, graceMs = RECONNECT_GRACE_MS } = {}) {
+    constructor(service, root, { enabled = () => true, recordAudio = () => false, engineName = () => null, mergeMs = MERGE_MS, graceMs = RECONNECT_GRACE_MS } = {}) {
         super();
         this.store = new SessionStore(root);
         this.enabled = enabled;
+        this.recordAudio = recordAudio;
         this.engineName = engineName;
         this.mergeMs = mergeMs;
         this.graceMs = graceMs;
@@ -178,6 +179,21 @@ export class Recorder extends EventEmitter {
         this.pendingPresence.push(line);
         if (this.pendingPresence.length > 200) this.pendingPresence.shift();
         return true;
+    }
+
+    /**
+     * A recorded utterance (an .ogg file's bytes), when recording voice is on: saved with the
+     * call while captions record. One that finishes just after captions stop still belongs to
+     * the call. Returns { session, userId, start, end, file }, or null if it wasn't kept.
+     */
+    addClip({ userId, start, end, data }) {
+        if (!this.enabled() || !this.recordAudio() || !this.call || !(this.captionsOn || this.active)) return null;
+        let out = null;
+        this.write(() => {
+            const session = this.active ?? this.ensureSession(start);
+            out = { session: session.meta.id, ...this.store.addClip(session, { userId, start, end, data }) };
+        });
+        return out;
     }
 
     /** Everything up to this time has been read in the plugin. */

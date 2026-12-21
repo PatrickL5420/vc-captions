@@ -14,7 +14,7 @@
 // Lines are appended as they arrive, and session.json is replaced atomically,
 // so a crash loses at most the line being written. Sessions left open by a
 // crash are closed on the next start.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 
@@ -54,6 +54,9 @@ export function describeChannel(channel) {
     if (channel.guildName && channel.name) return `${channel.guildName} - ${channel.name}`;
     return channel.name || channel.guildName || "Voice call";
 }
+
+/** A clip's file name: when it started, and whose it is. */
+const CLIP_FILE = /^\d{10,16}-\d{1,20}\.ogg$/;
 
 function writeJsonAtomic(file, data) {
     writeFileAtomic(file, JSON.stringify(data, null, 2));
@@ -193,6 +196,90 @@ export class SessionStore {
         } catch {
             return null;
         }
+    }
+
+    /*
+     * Recorded voice (opt-in): one Ogg Opus clip per utterance in the call's audio/ folder,
+     * listed in clips.jsonl as { userId, start, end, file }. Caption lines aren't changed: the
+     * plugin matches a line to the clip of the same person that it falls in or just after.
+     */
+
+    /** Saves a clip (an .ogg file's bytes) with a session. Returns its entry. */
+    addClip(session, { userId, start, end, data }) {
+        const dir = join(session.dir, "audio");
+        mkdirSync(dir, { recursive: true });
+        const file = `${start}-${userId}.ogg`;
+        writeFileSync(join(dir, file), data);
+        const entry = { userId, start, end, file };
+        appendFileSync(join(session.dir, "clips.jsonl"), JSON.stringify(entry) + "\n");
+        session.meta.audio = true;
+        session.dirty = true;
+        return entry;
+    }
+
+    /** A session's clips, oldest first, leaving out any whose file is gone. */
+    readClips(id) {
+        const dir = this.dirFor(id);
+        let raw;
+        try { raw = readFileSync(join(dir, "clips.jsonl"), "utf8"); } catch { return []; }
+        const clips = [];
+        for (const line of raw.split("\n")) {
+            if (!line.trim()) continue;
+            try {
+                const c = JSON.parse(line);
+                if (CLIP_FILE.test(c.file) && existsSync(join(dir, "audio", c.file))) clips.push(c);
+            } catch { /* partial write */ }
+        }
+        return clips;
+    }
+
+    /** One clip's bytes. */
+    readClip(id, file) {
+        if (!CLIP_FILE.test(String(file))) throw new Error("Bad clip");
+        return readFileSync(join(this.dirFor(id), "audio", file));
+    }
+
+    /** How much recorded audio a session holds, in bytes. */
+    audioBytes(id) {
+        const dir = join(this.dirFor(id), "audio");
+        let total = 0;
+        try { for (const f of readdirSync(dir)) total += statSync(join(dir, f)).size; } catch { /* none */ }
+        return total;
+    }
+
+    /** Deletes a session's recorded audio (its captions stay). */
+    deleteAudio(id) {
+        const dir = this.dirFor(id);
+        rmSync(join(dir, "audio"), { recursive: true, force: true });
+        rmSync(join(dir, "clips.jsonl"), { force: true });
+        const meta = this.cache?.get(id);
+        if (meta) delete meta.audio;
+        try {
+            const saved = JSON.parse(readFileSync(join(dir, "session.json"), "utf8"));
+            if (saved.audio) { delete saved.audio; writeJsonAtomic(join(dir, "session.json"), saved); }
+        } catch { /* no meta */ }
+        return true;
+    }
+
+    /**
+     * Keeps recorded audio within limits: deletes it from calls older than keepDays, then
+     * from the oldest calls until the rest fit in maxBytes. The call in progress (keep) is
+     * left alone. Returns how many calls' audio was deleted.
+     */
+    pruneAudio({ keepDays, maxBytes, keep = null, now = Date.now() }) {
+        const withAudio = this.list({ refresh: true })
+            .filter(m => m.id !== keep && existsSync(join(this.dirFor(m.id), "audio")))
+            .sort((a, b) => a.start - b.start);
+        let removed = 0;
+        let total = withAudio.reduce((n, m) => n + (m.bytes = this.audioBytes(m.id)), keep ? this.audioBytes(keep) : 0);
+        for (const m of withAudio) {
+            const old = keepDays > 0 && now - (m.end ?? m.start) > keepDays * 86_400_000;
+            if (!old && !(maxBytes > 0 && total > maxBytes)) continue;
+            this.deleteAudio(m.id);
+            total -= m.bytes;
+            removed++;
+        }
+        return removed;
     }
 
     /**
