@@ -27,15 +27,13 @@ export const PROVIDERS = {
         maxTokens: 3000,
     },
     // Free plan (checked December 2026): what you send may be used to improve Google's
-    // products. Gemini 3 and 4 models always think a little: "minimal" is the least
-    // (gemini-helium only), "low" for the others; 2.5 models can switch it off.
+    // products. These free, stable models always think a little; "minimal" is near-off. (No 2.5
+    // models: Google now keeps them for accounts that used them before.)
     gemini: {
         name: "Google Gemini",
         url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        models: ["gemini-helium", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"],
-        extra: model => ({
-            reasoning_effort: model === "gemini-helium" ? "minimal" : model.startsWith("gemini-2.5") ? "none" : "low",
-        }),
+        models: ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+        extra: () => ({ reasoning_effort: "minimal" }),
         // Gemini's OpenAI-style API documents JSON output by schema.
         format: "schema",
         maxChars: 40_000,
@@ -155,7 +153,8 @@ export async function recap(lines, { provider: id = "groq", key, signal, fetchIm
     if (!key) throw new Error(`Add a free ${name} API key in VoiceCaptions' settings to use Recap.`);
     if (!lines.length) throw new Error("There's nothing to recap.");
     const { text, count } = formatLines(lines, provider.maxChars);
-    let last = "";
+    // Why each model failed: if all do, the most useful one is shown (see below).
+    const failures = [];
     for (const model of provider.models) {
         let res;
         try {
@@ -187,15 +186,19 @@ export async function recap(lines, { provider: id = "groq", key, signal, fetchIm
                 // Empty or garbled (often the model ran out of room while thinking): say why in
                 // the log, and try the next model.
                 onNote?.(`${name} ${model}: unusable answer (finish: ${choice?.finish_reason ?? "?"}, ${String(choice?.message?.content ?? "").length} characters)`);
-                last = e.message;
+                failures.push({ status: 200, message: e.message });
                 continue;
             }
         }
-        last = failure(name, res.status, body, res.headers);
+        const message = failure(name, res.status, body, res.headers);
+        failures.push({ status: res.status, message });
+        onNote?.(`${name} ${model}: ${message}`);
         // A bad key won't work with another model; busy, over the limit or retired might.
         if (badKey(res.status, body)) break;
         const err = Array.isArray(body) ? body[0]?.error : body?.error;
         if (![404, 429, 500, 502, 503].includes(res.status) && !/model/i.test(`${err?.code ?? ""} ${err?.message ?? ""}`)) break;
     }
-    throw new Error(last);
+    // The free limit if any model hit it (that's what to wait for); otherwise the first model's
+    // problem, not the last fallback's (which could be a model that's no longer offered).
+    throw new Error((failures.find(f => f.status === 429) ?? failures[0])?.message ?? `${name} couldn't write the recap.`);
 }

@@ -121,3 +121,23 @@ test("a long stretch is recapped from the start, and says how far it got", async
     assert.equal(out.count, count);
     assert.deepEqual(out.bullets[0].lines, [0], "line numbers past what was sent are dropped");
 });
+
+test("Gemini: when every model fails, the error is the useful one, not the last fallback's", async () => {
+    assert.deepEqual(PROVIDERS.gemini.models, ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+    const notes = [];
+    const gone = { status: 404, body: { error: { code: 404, message: "Gemini 2.5 Flash is deprecated. Use Gemini 3.5 instead.", status: "NOT_FOUND" } } };
+    // Over the free limit on one model: that's what to wait for.
+    seen.length = 0;
+    handler = body => body.model === "gemini-helium" ? { status: 503, body: { error: { message: "The model is overloaded." } } }
+        : body.model === "gemini-3.5-flash-lite" ? { status: 429, headers: { "retry-after": "30" }, body: { error: { message: "Quota exceeded" } } }
+            : gone;
+    await assert.rejects(recap(lines, { provider: "gemini", key: "k", onNote: n => notes.push(n) }), /free limit.*30 seconds/);
+    assert.equal(seen.length, 3, "tried every model");
+    assert.equal(notes.length, 3, "each failure is logged");
+    // Otherwise the first model's problem.
+    handler = body => body.model === "gemini-helium" ? { status: 503, body: { error: { message: "The model is overloaded." } } } : gone;
+    await assert.rejects(recap(lines, { provider: "gemini", key: "k" }), /overloaded/);
+    // And a fallback that works is used.
+    handler = body => body.model === "gemini-helium" ? { status: 503, body: { error: { message: "The model is overloaded." } } } : answer([{ text: "Fine", lines: [1] }]);
+    assert.equal((await recap(lines, { provider: "gemini", key: "k" })).model, "gemini-3.5-flash-lite");
+});

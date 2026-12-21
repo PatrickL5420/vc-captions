@@ -1,6 +1,6 @@
 {
   "name": "vc-captions-plugin",
-  "version": "2.7.1",
+  "version": "2.7.2",
   "private": true,
   "description": "Version of the VoiceCaptions Vencord plugin. Raise it and push to main to publish a plugin release."
 }
