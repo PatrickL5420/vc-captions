@@ -21,7 +21,7 @@ import { parseArgs } from "node:util";
 import { writeLogFile } from "./core/log.mjs";
 import { APP_DIR } from "./core/paths.mjs";
 import {
-    closeVesktop, enablePlugin, installVesktop, pointVesktopAt, restoreVesktop, startVesktop, syncVencord, vesktopExe,
+    closeVesktop, enablePlugin, installVesktop, pointVesktopAt, restoreVesktop, startVesktop, syncVencord, vesktopExe, vesktopWhereabouts,
 } from "./core/vesktop.mjs";
 
 const { values: args } = parseArgs({
@@ -46,7 +46,7 @@ async function install(root) {
         try {
             await installVesktop({ log });
             installedNow = !!vesktopExe();
-            if (!installedNow) throw new Error("Vesktop's installer finished, but Vesktop isn't where it should be.");
+            if (!installedNow) throw new Error(`Vesktop's installer finished, but Vesktop can't be found.\n${vesktopWhereabouts()}`);
         } catch (e) {
             log(`Couldn't install Vesktop: ${e.message}`);
             code = 2;

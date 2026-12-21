@@ -140,7 +140,9 @@ jobs:
           ls "$root" "$root/versions"
           [ "$(cat "$root/current.txt")" = "$VERSION" ] || { echo "current.txt doesn't name $VERSION"; exit 1; }
           vesktop="$(cygpath -u "$APPDATA")/vesktop"
-          [ -f "$(cygpath -u "$LOCALAPPDATA")/Programs/vesktop/Vesktop.exe" ] || { echo "Vesktop wasn't installed"; tail -30 "$(cygpath -u "$APPDATA")/VoiceCaptions/logs/voicecaptions.log"; exit 1; }
+          setuplog="$(cygpath -u "$APPDATA")/VoiceCaptions/logs/voicecaptions.log"
+          grep "setup:" "$setuplog"
+          if grep -q "Couldn't install Vesktop" "$setuplog"; then echo "Vesktop wasn't installed"; exit 1; fi
           [ -f "$root/vencord/vencordDesktopMain.js" ] || { echo "the plugin build isn't in place"; exit 1; }
           [ "$(cat "$root/vencord/voicecaptions-version.txt")" = "$VERSION" ] || { echo "the plugin build is the wrong version"; exit 1; }
           node -e '

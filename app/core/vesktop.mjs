@@ -10,7 +10,7 @@
 // Vesktop keeps these files in memory and rewrites them when it changes them or quits,
 // so they're only edited while Vesktop is closed.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -33,14 +33,44 @@ export function vesktopDataDir() {
 const stateFile = () => join(vesktopDataDir(), "state.json");
 const vencordSettingsFile = () => join(vesktopDataDir(), "settings", "settings.json");
 
-/** Vesktop.exe, where its installer puts it; null if it isn't installed. */
+/** Vesktop's uninstall entries in the registry (what "Apps & features" lists), as text. */
+function uninstallEntries() {
+    if (!WIN) return "";
+    let out = "";
+    for (const hive of ["HKCU", "HKLM"]) {
+        const r = spawnSync("reg", ["query", `${hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, "/s", "/f", "Vesktop", "/d"], { encoding: "utf8", windowsHide: true });
+        out += r.stdout ?? "";
+    }
+    return out;
+}
+
+/** Vesktop.exe, where its installer put it; null if it isn't installed. */
 export function vesktopExe() {
     const list = [process.env.VC_VESKTOP_EXE];
     if (WIN) {
         if (process.env.LOCALAPPDATA) list.push(join(process.env.LOCALAPPDATA, "Programs", "vesktop", "Vesktop.exe"));
         if (process.env.ProgramFiles) list.push(join(process.env.ProgramFiles, "Vesktop", "Vesktop.exe"));
     }
-    return list.find(p => p && existsSync(p)) ?? null;
+    const found = list.find(p => p && existsSync(p));
+    if (found) return found;
+    // Wherever else it was installed: its uninstall entry says.
+    for (const m of uninstallEntries().matchAll(/^\s*(InstallLocation|DisplayIcon)\s+REG_\w+\s+(.+?)\s*$/gm)) {
+        const value = m[2].replace(/^"|"$/g, "").replace(/,\d+$/, "");
+        const exe = m[1] === "InstallLocation" ? join(value, "Vesktop.exe") : value;
+        if (/vesktop\.exe$/i.test(exe) && existsSync(exe)) return exe;
+    }
+    return null;
+}
+
+/** Where Vesktop could be, for the log when it can't be found. */
+export function vesktopWhereabouts() {
+    const lines = [];
+    for (const dir of [process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs"), process.env.ProgramFiles]) {
+        if (!dir) continue;
+        try { lines.push(`${dir}: ${readdirSync(dir).join(", ")}`); } catch { /* not there */ }
+    }
+    lines.push(`uninstall entries: ${uninstallEntries().trim().replace(/\s+/g, " ") || "none"}`);
+    return lines.join("\n");
 }
 
 export function isVesktopRunning() {
@@ -173,6 +203,9 @@ export async function installVesktop({ log = () => { }, run = runInstaller } = {
         await downloadVerified(res, file, sha512, { what: "Vesktop download", algorithm: "sha512", encoding: "base64" });
         log("Installing Vesktop");
         await run(file);
+        // Its installer can hand over to a second process and exit early: give it time.
+        const end = Date.now() + 90_000;
+        while (WIN && !vesktopExe() && Date.now() < end) await new Promise(r => setTimeout(r, 1000));
     } finally {
         rmSync(file, { force: true });
     }
