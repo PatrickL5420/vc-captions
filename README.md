@@ -115,7 +115,7 @@ Click a point to go to where it was said. Recap uses a cloud model, so the lines
 | **Groq** (default) | `gpt-oss-120b`, or `gpt-oss-20b` when busy | Free: about 10 recaps a minute, 100 a day | Not kept by default | console.groq.com |
 | **Google Gemini** | `gemini-helium`, then 3.5 / 3.1 Flash-Lite | Free | On the free plan, may be used to improve Google's products | aistudio.google.com |
 
-(Checked December 2026; these change.) A long stretch is recapped from the start, a few thousand words at a time: the recap says how far it got, and **Continue** adds the next part underneath.
+(Checked December 2026; these change.) A long stretch is recapped from the start, a few thousand words at a time: the recap says how far it got, and **Continue** adds the next part underneath. Continue sends the points so far along with the next lines, so a topic that was cut off between parts is picked up and built on.
 
 ### Settings in Discord
 

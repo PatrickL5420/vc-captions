@@ -168,7 +168,9 @@ async function runRecap(msg) {
     const started = Date.now();
     const provider = PROVIDERS[settings.recapProvider] ? settings.recapProvider : "groq";
     const style = msg.style === "detailed" ? "detailed" : "brief";
-    const out = await recap(lines, { provider, style, key: settings[`${provider}Key`], onNote: log });
+    // Continue: the points written so far, as context.
+    const before = Array.isArray(msg.before) ? msg.before.slice(-40).map(p => str(p, 500)) : [];
+    const out = await recap(lines, { provider, style, before, key: settings[`${provider}Key`], onNote: log });
     log(`Recap of ${lines.length} lines by ${PROVIDERS[provider]?.name ?? provider} ${out.model} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     // The bullets' line numbers point into what was sent: give them back as the plugin's
     // indexes. next: where to carry on from (the plugin's index), or null when it covered all.

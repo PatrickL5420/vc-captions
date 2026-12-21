@@ -113,6 +113,22 @@ export function formatLines(lines, maxChars = PROVIDERS.groq.maxChars) {
     return { text: out.join("\n"), count: out.length };
 }
 
+/** The points written so far (newest kept if they're long), as context for the next part, so a
+ * topic cut off between parts carries on rather than starting cold. */
+const MAX_PRIOR_CHARS = 2000;
+export function formatPrior(before) {
+    const points = (Array.isArray(before) ? before : []).map(p => String(p).replace(/\s+/g, " ").trim()).filter(Boolean);
+    const kept = [];
+    let chars = 0;
+    for (let i = points.length - 1; i >= 0; i--) {
+        if (chars + points[i].length + 3 > MAX_PRIOR_CHARS) break;
+        kept.unshift(`- ${points[i]}`);
+        chars += points[i].length + 3;
+    }
+    if (!kept.length) return "";
+    return `Recap of the call so far, for context. This part may start in the middle of one of these topics (the call was split into parts): use them to understand what's being talked about, and build on them, e.g. "Continuing the plan for Saturday, ..." or how a question raised earlier was answered.\n${kept.join("\n")}`;
+}
+
 /** Checks the model's answer: bullets with text, and line numbers that exist (as 0-based indexes). */
 export function parseRecap(content, count) {
     let data;
@@ -162,12 +178,17 @@ function failure(name, status, body, headers) {
  * "gemini") and its key. A long stretch is recapped from its start: count says how many
  * lines this covers. Returns { bullets: [{ text, lines: [indexes into lines] }], model, count }.
  */
-export async function recap(lines, { provider: id = "groq", style = "brief", key, signal, fetchImpl = fetch, onNote } = {}) {
+export async function recap(lines, { provider: id = "groq", style = "brief", before = [], key, signal, fetchImpl = fetch, onNote } = {}) {
     const provider = PROVIDERS[id] ?? PROVIDERS.groq;
     const { name } = provider;
     if (!key) throw new Error(`Add a free ${name} API key in VoiceCaptions' settings to use Recap.`);
     if (!lines.length) throw new Error("There's nothing to recap.");
-    const { text, count } = formatLines(lines, provider.maxChars);
+    // Continue: the points written about the earlier part, so a topic cut off between parts is
+    // understood and built on. They share the request's room with the lines, so a part with
+    // context covers a few fewer lines.
+    const prior = formatPrior(before);
+    const { text: body, count } = formatLines(lines, provider.maxChars - prior.length);
+    const text = prior ? `${prior}\n\nThe call continues:\n${body}` : body;
     // Why each model failed: if all do, the most useful one is shown (see below).
     const failures = [];
     for (const model of provider.models) {

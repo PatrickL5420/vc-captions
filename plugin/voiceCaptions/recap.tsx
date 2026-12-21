@@ -55,10 +55,12 @@ export function useRecap() {
     const last = useRef<{ lines: RecapLine[]; title: string; sent: RecapLine[]; style: RecapStyle; } | null>(null);
 
     // Recaps sent[from...], as far as one request goes, and adds it as a part.
-    const request = (id: number, sent: RecapLine[], from: number, style: RecapStyle) => {
+    const request = (id: number, sent: RecapLine[], from: number, style: RecapStyle, before: string[] = []) => {
         const rest = sent.slice(from);
         ask<{ bullets: { text: string; lines: number[]; }[]; next: number | null; }>("recap", {
             style,
+            // Continue: what's been recapped so far, so the next part has context.
+            before,
             lines: rest.map(l => ({ t: l.t, name: l.self ? "You" : l.name, text: l.text, channel: l.message?.channelName })),
         }).then(
             r => {
@@ -95,7 +97,7 @@ export function useRecap() {
     const more = () => {
         if (!state || !last.current || state.status === "loading" || state.covered >= state.total) return;
         setState({ ...state, status: "loading", error: "" });
-        request(run.current, last.current.sent, state.covered, last.current.style);
+        request(run.current, last.current.sent, state.covered, last.current.style, state.parts.flatMap(p => p.bullets.map(b => b.text)));
     };
     const close = () => { run.current++; setState(null); };
     const retry = () => { if (last.current) start(last.current.lines, last.current.title, last.current.style); };

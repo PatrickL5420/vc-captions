@@ -25,7 +25,7 @@ before(async () => {
 });
 after(() => server.close());
 
-const { recap, formatLines, parseRecap, PROVIDERS } = await import("../core/recap.mjs");
+const { recap, formatLines, formatPrior, parseRecap, PROVIDERS } = await import("../core/recap.mjs");
 const RECAP_MODELS = PROVIDERS.groq.models;
 
 const t0 = Date.UTC(2026, 0, 1, 14, 0);
@@ -152,4 +152,22 @@ test("the detailed style (a whole call, read afterwards) asks for every topic, i
     assert.equal(detailed.bullets.length, 12);
     assert.ok(detailed.bullets[0].text.length > 100);
     assert.equal(brief.bullets.length, 12, "the limit is the same; the instructions differ");
+});
+
+test("Continue sends the points so far as context, to build on a topic cut off between parts", async () => {
+    seen.length = 0;
+    handler = () => answer([{ text: "Continuing the Saturday plan: Jo books the court", lines: [1] }]);
+    const before = ["Mira and Jo plan to play tennis on Saturday", "They hadn't picked a time yet"];
+    await recap(lines, { key: "k", before });
+    const sent = seen[0].body.messages[1].content;
+    assert.match(sent, /^Recap of the call so far, for context\. This part may start in the middle of one of these topics/);
+    assert.match(sent, /build on them/);
+    assert.match(sent, /- Mira and Jo plan to play tennis on Saturday\n- They hadn't picked a time yet\n\nThe call continues:\n\[1\] /);
+    // It shares the room with the lines, and is capped (newest points kept).
+    const long = Array.from({ length: 100 }, (_, i) => `Point ${i} ${"x".repeat(60)}`);
+    const prior = formatPrior(long);
+    assert.ok(prior.length < 2300);
+    assert.match(prior, /Point 99 /);
+    assert.doesNotMatch(prior, /Point 0 /);
+    assert.equal(formatPrior([]), "");
 });
