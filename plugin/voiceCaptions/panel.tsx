@@ -18,6 +18,7 @@ import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
+import { Icon } from "./icons";
 import { jumpToLine, RecapBanner, RecapCard, RecapState, SelectionRecap, useRecap } from "./recap";
 
 // The same title bar button Vencord's own toolbox uses.
@@ -128,14 +129,6 @@ function dayLabel(t: number) {
 function duration(ms: number) {
     const min = Math.round(ms / 60_000);
     return min < 60 ? `${Math.max(1, min)} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
-}
-
-function TranscriptIcon() {
-    return (
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h14V5H5Zm2 3h10v2H7V8Zm0 4h10v2H7v-2Zm0 4h6v2H7v-2Z" />
-        </svg>
-    );
 }
 
 function GearIcon() {
@@ -485,7 +478,8 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
     return (
         <>
             <div className="vc-captions-panel-search">
-                <input type="search" placeholder="Search this call" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search this call" />
+                <Icon name="search" className="vc-captions-search-icon" />
+                <input type="search" placeholder="Search" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search this call" />
             </div>
             <div className="vc-captions-live">
             {barShown && <NewMessagesBar count={read.unread.length} since={read.unread[0].t} onJump={jump} onRecap={catchUp} />}
@@ -605,22 +599,23 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
     return (
         <>
             <div className="vc-captions-session-head">
-                <button type="button" className="vc-captions-btn small" onClick={onBack}>← All calls</button>
+                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" onClick={onBack} title="All calls" aria-label="Back to all calls"><Icon name="back" size={20} /></button>
                 <div className="vc-captions-row-text">
                     <span>{meta.title}</span>
                     <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
                 </div>
-                <button type="button" className="vc-captions-btn small" title="A detailed recap of every topic in this call" disabled={!lines?.length} onClick={wholeCall}>Recap</button>
-                <button type="button" className="vc-captions-btn small" title="Show this call's files" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}>Folder</button>
+                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Recap: every topic in this call" aria-label="Recap this call" disabled={!lines?.length} onClick={wholeCall}><Icon name="sparkles" size={20} /></button>
+                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Open this call's folder" aria-label="Open this call's folder" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}><Icon name="folder" size={20} /></button>
             </div>
             <div className="vc-captions-panel-search vc-captions-find">
-                <input type="search" placeholder="Find in this call" value={find} onChange={e => setFind(e.currentTarget.value)} onKeyDown={onFindKey} aria-label="Find in this call" />
+                <Icon name="search" className="vc-captions-search-icon" />
+                <input type="search" placeholder="Search" value={find} onChange={e => setFind(e.currentTarget.value)} onKeyDown={onFindKey} aria-label="Find in this call" />
                 {f && <span className="vc-captions-find-count" aria-live="polite">{matches.length ? `${Math.min(current, matches.length - 1) + 1} of ${matches.length}` : "No matches"}</span>}
                 <button type="button" className="vc-captions-icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!matches.length} onClick={() => step(-1)}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 7.6 4.7 14.9a1 1 0 0 0 1.4 1.4L12 10.4l5.9 5.9a1 1 0 0 0 1.4-1.4L12 7.6Z" /></svg>
+                    <Icon name="chevronUp" />
                 </button>
                 <button type="button" className="vc-captions-icon-btn" title="Next match (Enter)" aria-label="Next match" disabled={!matches.length} onClick={() => step(1)}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16.4 4.7 9.1a1 1 0 0 1 1.4-1.4l5.9 5.9 5.9-5.9a1 1 0 0 1 1.4 1.4L12 16.4Z" /></svg>
+                    <Icon name="chevronDown" />
                 </button>
             </div>
             <div className="vc-captions-live">
@@ -679,7 +674,8 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
     return (
         <>
             <div className="vc-captions-panel-search">
-                <input type="search" placeholder="Search all calls" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search all calls" />
+                <Icon name="search" className="vc-captions-search-icon" />
+                <input type="search" placeholder="Search" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search all calls" />
             </div>
             <div className="vc-captions-panel-scroller">
                 {q
@@ -744,16 +740,16 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
     return (
         <aside className="vc-captions-panel" aria-label="Captions">
             <header className="vc-captions-panel-head">
-                <TranscriptIcon />
                 <div className="vc-captions-tabs" role="tablist">
                     {(["live", "history"] as const).map(t => (
-                        <button key={t} type="button" role="tab" aria-selected={current === t} className={current === t ? "on" : ""} onClick={() => setTab(t)}>
-                            {t === "live" ? "Live" : "History"}
+                        <button key={t} type="button" role="tab" aria-selected={current === t} className={current === t ? "on" : ""} onClick={() => setTab(t)}
+                            title={t === "live" ? "Live: this call" : "History: saved calls"} aria-label={t === "live" ? "Live" : "History"}>
+                            <Icon name={t === "live" ? "captions" : "clock"} size={20} />
                         </button>
                     ))}
                 </div>
                 <div className="vc-captions-panel-actions">
-                    <button type="button" onClick={() => copyLines && copy(copyLines)} disabled={!copyLines} title="Copy transcript">Copy</button>
+                    <button type="button" className="vc-captions-panel-icon" onClick={() => copyLines && copy(copyLines)} disabled={!copyLines} title="Copy transcript" aria-label="Copy transcript"><Icon name="copy" size={18} /></button>
                     <button type="button" className="vc-captions-panel-icon" onClick={onOpenSettings} aria-label="VoiceCaptions settings" title="Settings"><GearIcon /></button>
                     <button type="button" className="vc-captions-panel-icon" onClick={() => setPanelOpen(false)} aria-label="Close" title="Close"><CloseIcon /></button>
                 </div>

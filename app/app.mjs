@@ -482,10 +482,18 @@ async function runUpdate() {
     broadcast({ type: "update", update: updateState() });
 }
 
+/**
+ * Opens a folder in Explorer, or a web page in the browser. Folders go straight to
+ * explorer.exe: through cmd's "start", a call's folder (named after its channel, which can
+ * hold "&", "^", "%" or emoji) could fail to open.
+ */
 function openPath(target) {
-    const [cmd, cmdArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", target]]
+    const isUrl = /^https?:\/\//.test(target);
+    if (!isUrl && !existsSync(target)) { log(`Couldn't open ${target}: it isn't there`); return; }
+    const [cmd, cmdArgs] = process.platform === "win32" ? (isUrl ? ["cmd", ["/c", "start", "", target]] : ["explorer.exe", [target]])
         : process.platform === "darwin" ? ["open", [target]] : ["xdg-open", [target]];
-    spawn(cmd, cmdArgs, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => { }).unref();
+    spawn(cmd, cmdArgs, { detached: true, stdio: "ignore", windowsHide: isUrl })
+        .on("error", e => log(`Couldn't open ${target}: ${e.message}`)).unref();
 }
 
 async function shutdown(code = 0) {

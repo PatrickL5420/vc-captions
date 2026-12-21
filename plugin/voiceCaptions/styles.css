@@ -1351,3 +1351,31 @@ button.vc-captions-recap-point:hover {
 .vc-captions-icon-btn.vc-captions-icon-danger:hover:not(:disabled) {
     color: var(--status-danger, #f23f43);
 }
+
+/* Search fields: Discord's magnifying glass inside, at the start. */
+.vc-captions-panel-search {
+    position: relative;
+}
+
+.vc-captions-search-icon {
+    position: absolute;
+    top: calc(0.75rem + 0.5rem);
+    left: calc(1rem + 0.5rem);
+    color: var(--text-muted, #949ba4);
+    pointer-events: none;
+}
+
+.vc-captions-panel-search input[type="search"] {
+    padding-left: 2rem;
+}
+
+/* Icon tabs (Live, History) and the bigger icon buttons in a saved call's header. */
+.vc-captions-tabs button {
+    display: grid;
+    place-items: center;
+}
+
+.vc-captions-icon-btn.vc-captions-icon-lg {
+    width: 2rem;
+    height: 2rem;
+}

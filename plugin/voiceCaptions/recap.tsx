@@ -9,6 +9,7 @@ import { copyToClipboard } from "@utils/clipboard";
 import { showToast, useEffect, useRef, useState } from "@webpack/common";
 
 import { ask } from "./appstate";
+import { Icon } from "./icons";
 
 /** What Recap needs of a transcript line. */
 export interface RecapLine {
@@ -112,11 +113,7 @@ export function useRecap() {
 }
 
 function SparkIcon() {
-    return (
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M10 2.5a1 1 0 0 1 .95.68l1.3 3.9a5 5 0 0 0 3.17 3.17l3.9 1.3a1 1 0 0 1 0 1.9l-3.9 1.3a5 5 0 0 0-3.17 3.17l-1.3 3.9a1 1 0 0 1-1.9 0l-1.3-3.9a5 5 0 0 0-3.17-3.17l-3.9-1.3a1 1 0 0 1 0-1.9l3.9-1.3a5 5 0 0 0 3.17-3.17l1.3-3.9A1 1 0 0 1 10 2.5Zm9-1a.75.75 0 0 1 .7.5l.4 1.1a1.5 1.5 0 0 0 .9.9l1.1.4a.75.75 0 0 1 0 1.4l-1.1.4a1.5 1.5 0 0 0-.9.9l-.4 1.1a.75.75 0 0 1-1.4 0l-.4-1.1a1.5 1.5 0 0 0-.9-.9l-1.1-.4a.75.75 0 0 1 0-1.4l1.1-.4a1.5 1.5 0 0 0 .9-.9l.4-1.1a.75.75 0 0 1 .7-.5Z" />
-        </svg>
-    );
+    return <Icon name="sparkles" />;
 }
 
 /** The recap: its points (click one to go to where it was said), with Copy, Again and ✕, and
@@ -152,12 +149,12 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onMinimize,
                 <span className="vc-captions-recap-actions">
                     {allPoints.length > 0 && (
                         <button type="button" className="vc-captions-icon-btn" title="Copy" aria-label="Copy the recap" onClick={() => void copyToClipboard(allPoints.join("\n")).then(() => showToast({ text: "Recap copied", variant: "success" }))}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 16a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h11a1 1 0 1 1 0 2H4v11a1 1 0 0 1-1 1Z" /><path fill="currentColor" d="M8 6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2H8Z" /></svg>
+                            <Icon name="copy" />
                         </button>
                     )}
                     {state.status !== "loading" && !needsKey && (
                         <button type="button" className="vc-captions-icon-btn" title="Recap again" aria-label="Recap again" onClick={onRetry}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 12a8 8 0 0 1 14.3-4.9L16 7a1 1 0 0 0 0 2h5a1 1 0 0 0 1-1V3a1 1 0 1 0-2 0v2.3A10 10 0 1 0 22 12a1 1 0 1 0-2 0 8 8 0 1 1-16 0Z" /></svg>
+                            <Icon name="refresh" />
                         </button>
                     )}
                     {onDelete && state.status !== "loading" && (
@@ -167,12 +164,12 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onMinimize,
                     )}
                     {onMinimize && (
                         <button type="button" className="vc-captions-icon-btn" title="Minimise" aria-label="Minimise the recap" onClick={onMinimize}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 7.6 4.7 14.9a1 1 0 0 0 1.4 1.4L12 10.4l5.9 5.9a1 1 0 0 0 1.4-1.4L12 7.6Z" /></svg>
+                            <Icon name="chevronUp" />
                         </button>
                     )}
                     {onClose && (
                         <button type="button" className="vc-captions-icon-btn" title="Close" aria-label="Close the recap" onClick={onClose}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.3 18.7a1 1 0 0 0 1.4-1.4L13.42 12l5.3-5.3a1 1 0 0 0-1.42-1.4L12 10.58l-5.3-5.3a1 1 0 0 0-1.4 1.42L10.58 12l-5.3 5.3a1 1 0 1 0 1.42 1.4L12 13.42l5.3 5.3Z" /></svg>
+                            <Icon name="close" />
                         </button>
                     )}
                 </span>
@@ -217,12 +214,7 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onMinimize,
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 function BinIcon() {
-    return (
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M14.25 1c.41 0 .75.34.75.75V3h5.25c.41 0 .75.34.75.75v.5c0 .41-.34.75-.75.75H3.75A.75.75 0 0 1 3 4.25v-.5c0-.41.34-.75.75-.75H9V1.75c0-.41.34-.75.75-.75h4.5Z" />
-            <path fill="currentColor" fillRule="evenodd" d="M5.06 7a1 1 0 0 0-1 1.06l.76 12.13a3 3 0 0 0 3 2.81h8.36a3 3 0 0 0 3-2.81l.75-12.13a1 1 0 0 0-1-1.06H5.07ZM11 12a1 1 0 1 0-2 0v6a1 1 0 1 0 2 0v-6Zm3-1a1 1 0 0 1 1 1v6a1 1 0 1 1-2 0v-6a1 1 0 0 1 1-1Z" clipRule="evenodd" />
-        </svg>
-    );
+    return <Icon name="trash" />;
 }
 
 /** A kept recap, minimised: a banner at the top of the call. Click it to open the recap again. */
@@ -235,7 +227,7 @@ export function RecapBanner({ state, onExpand, onDelete }: { state: RecapState; 
                 <SparkIcon />
                 <b>Recap</b>
                 <span>{points} point{points === 1 ? "" : "s"}{partial ? ` · first ${state.covered.toLocaleString()} of ${state.total.toLocaleString()} lines` : ""}</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16.4 4.7 9.1a1 1 0 0 1 1.4-1.4l5.9 5.9 5.9-5.9a1 1 0 0 1 1.4 1.4L12 16.4Z" /></svg>
+                <Icon name="chevronDown" />
             </button>
             <button type="button" className="vc-captions-icon-btn vc-captions-icon-danger" title="Delete this recap" aria-label="Delete this recap" onClick={onDelete}>
                 <BinIcon />
