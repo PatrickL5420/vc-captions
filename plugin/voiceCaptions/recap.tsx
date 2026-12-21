@@ -23,7 +23,7 @@ export interface RecapLine {
 }
 
 /** One request's points, and the stretch it covered. */
-interface RecapPart {
+export interface RecapPart {
     bullets: { text: string; keys: (string | number)[]; }[];
     from: number;
     to: number;
@@ -32,6 +32,7 @@ interface RecapPart {
 export interface RecapState {
     /** What it covers, e.g. "12 new messages" or "3 selected lines". */
     title: string;
+    style: RecapStyle;
     /** The latest request: writing, done, or failed (with error). */
     status: "loading" | "done" | "error";
     error: string;
@@ -87,10 +88,10 @@ export function useRecap() {
         const sent = lines.filter(spoken);
         last.current = { lines, title, sent, style };
         if (!sent.length) {
-            setState({ title, status: "error", error: "There's nothing said to recap here.", parts: [], total: 0, covered: 0 });
+            setState({ title, style, status: "error", error: "There's nothing said to recap here.", parts: [], total: 0, covered: 0 });
             return;
         }
-        setState({ title, status: "loading", error: "", parts: [], total: sent.length, covered: 0 });
+        setState({ title, style, status: "loading", error: "", parts: [], total: sent.length, covered: 0 });
         request(id, sent, 0, style);
     };
     /** Continue: recap the next stretch, added under what's there. */
@@ -99,9 +100,15 @@ export function useRecap() {
         setState({ ...state, status: "loading", error: "" });
         request(run.current, last.current.sent, state.covered, last.current.style, state.parts.flatMap(p => p.bullets.map(b => b.text)));
     };
+    /** A recap saved with a call, shown again; Continue and Again work on it as on a new one. */
+    const restore = (saved: Pick<RecapState, "title" | "style" | "parts" | "covered" | "total">, lines: RecapLine[]) => {
+        run.current++;
+        last.current = { lines, title: saved.title, sent: lines.filter(spoken), style: saved.style };
+        setState({ ...saved, status: "done", error: "" });
+    };
     const close = () => { run.current++; setState(null); };
     const retry = () => { if (last.current) start(last.current.lines, last.current.title, last.current.style); };
-    return { state, start, more, close, retry };
+    return { state, start, more, close, retry, restore };
 }
 
 function SparkIcon() {
@@ -114,7 +121,18 @@ function SparkIcon() {
 
 /** The recap: its points (click one to go to where it was said), with Copy, Again and ✕, and
  * Continue for a long stretch that one request didn't cover. */
-export function RecapCard({ state, onJump, onRetry, onMore, onClose, onOpenSettings }: { state: RecapState; onJump(key: string | number): void; onRetry(): void; onMore(): void; onClose(): void; onOpenSettings?(): void; }) {
+export function RecapCard({ state, onJump, onRetry, onMore, onClose, onMinimize, onDelete, onOpenSettings }: {
+    state: RecapState;
+    onJump(key: string | number): void;
+    onRetry(): void;
+    onMore(): void;
+    /** ✕ (a recap that isn't kept). */
+    onClose?(): void;
+    /** For a recap kept with a saved call: fold it into a banner, or delete it. */
+    onMinimize?(): void;
+    onDelete?(): void;
+    onOpenSettings?(): void;
+}) {
     const needsKey = state.status === "error" && /API key/.test(state.error);
     const box = useRef<HTMLDivElement>(null);
     const end = useRef<HTMLDivElement>(null);
@@ -142,9 +160,21 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onOpenSetti
                             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 12a8 8 0 0 1 14.3-4.9L16 7a1 1 0 0 0 0 2h5a1 1 0 0 0 1-1V3a1 1 0 1 0-2 0v2.3A10 10 0 1 0 22 12a1 1 0 1 0-2 0 8 8 0 1 1-16 0Z" /></svg>
                         </button>
                     )}
-                    <button type="button" className="vc-captions-icon-btn" title="Close" aria-label="Close the recap" onClick={onClose}>
-                        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.3 18.7a1 1 0 0 0 1.4-1.4L13.42 12l5.3-5.3a1 1 0 0 0-1.42-1.4L12 10.58l-5.3-5.3a1 1 0 0 0-1.4 1.42L10.58 12l-5.3 5.3a1 1 0 1 0 1.42 1.4L12 13.42l5.3 5.3Z" /></svg>
-                    </button>
+                    {onDelete && state.status !== "loading" && (
+                        <button type="button" className="vc-captions-icon-btn vc-captions-icon-danger" title="Delete this recap" aria-label="Delete this recap" onClick={onDelete}>
+                            <BinIcon />
+                        </button>
+                    )}
+                    {onMinimize && (
+                        <button type="button" className="vc-captions-icon-btn" title="Minimise" aria-label="Minimise the recap" onClick={onMinimize}>
+                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 7.6 4.7 14.9a1 1 0 0 0 1.4 1.4L12 10.4l5.9 5.9a1 1 0 0 0 1.4-1.4L12 7.6Z" /></svg>
+                        </button>
+                    )}
+                    {onClose && (
+                        <button type="button" className="vc-captions-icon-btn" title="Close" aria-label="Close the recap" onClick={onClose}>
+                            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.3 18.7a1 1 0 0 0 1.4-1.4L13.42 12l5.3-5.3a1 1 0 0 0-1.42-1.4L12 10.58l-5.3-5.3a1 1 0 0 0-1.4 1.42L10.58 12l-5.3 5.3a1 1 0 1 0 1.42 1.4L12 13.42l5.3 5.3Z" /></svg>
+                        </button>
+                    )}
                 </span>
             </div>
             {state.parts.map((p, n) => (
@@ -185,6 +215,34 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onOpenSetti
 }
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function BinIcon() {
+    return (
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M14.25 1c.41 0 .75.34.75.75V3h5.25c.41 0 .75.34.75.75v.5c0 .41-.34.75-.75.75H3.75A.75.75 0 0 1 3 4.25v-.5c0-.41.34-.75.75-.75H9V1.75c0-.41.34-.75.75-.75h4.5Z" />
+            <path fill="currentColor" fillRule="evenodd" d="M5.06 7a1 1 0 0 0-1 1.06l.76 12.13a3 3 0 0 0 3 2.81h8.36a3 3 0 0 0 3-2.81l.75-12.13a1 1 0 0 0-1-1.06H5.07ZM11 12a1 1 0 1 0-2 0v6a1 1 0 1 0 2 0v-6Zm3-1a1 1 0 0 1 1 1v6a1 1 0 1 1-2 0v-6a1 1 0 0 1 1-1Z" clipRule="evenodd" />
+        </svg>
+    );
+}
+
+/** A kept recap, minimised: a banner at the top of the call. Click it to open the recap again. */
+export function RecapBanner({ state, onExpand, onDelete }: { state: RecapState; onExpand(): void; onDelete(): void; }) {
+    const points = state.parts.reduce((n, p) => n + p.bullets.length, 0);
+    const partial = state.covered > 0 && state.covered < state.total;
+    return (
+        <div className="vc-captions-recap-banner">
+            <button type="button" className="vc-captions-recap-banner-main" onClick={onExpand} aria-label="Show the recap">
+                <SparkIcon />
+                <b>Recap</b>
+                <span>{points} point{points === 1 ? "" : "s"}{partial ? ` · first ${state.covered.toLocaleString()} of ${state.total.toLocaleString()} lines` : ""}</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 16.4 4.7 9.1a1 1 0 0 1 1.4-1.4l5.9 5.9 5.9-5.9a1 1 0 0 1 1.4 1.4L12 16.4Z" /></svg>
+            </button>
+            <button type="button" className="vc-captions-icon-btn vc-captions-icon-danger" title="Delete this recap" aria-label="Delete this recap" onClick={onDelete}>
+                <BinIcon />
+            </button>
+        </div>
+    );
+}
 
 /** Scrolls to a line and flashes it. */
 export function jumpToLine(scroller: HTMLElement | null, key: string | number) {

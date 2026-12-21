@@ -1291,3 +1291,63 @@ button.vc-captions-recap-point:hover {
     0%, 30% { background: color-mix(in srgb, var(--brand-500, #5865f2) 22%, transparent); }
     100% { background: transparent; }
 }
+
+/* A kept recap, minimised: a slim banner at the top of the call, above the transcript. */
+.vc-captions-recap-bannerwrap {
+    flex: none;
+    padding: 0.5rem 1rem 0.25rem 0.5rem;
+}
+
+.vc-captions-recap-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.375rem 0.25rem 0.25rem;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 10%));
+    border-radius: var(--radius-md, 8px);
+    background: var(--background-surface-higher, var(--background-floating, #111214));
+    box-shadow: var(--shadow-low, 0 2px 6px rgb(0 0 0 / 18%));
+}
+
+.vc-captions-recap-banner-main {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.25rem 0.375rem;
+    border: 0;
+    border-radius: var(--radius-sm, 4px);
+    background: none;
+    color: var(--text-muted, #949ba4);
+    font: inherit;
+    font-size: 0.8125rem;
+    text-align: start;
+    cursor: pointer;
+}
+
+.vc-captions-recap-banner-main:hover {
+    background: var(--background-modifier-hover, rgb(255 255 255 / 6%));
+}
+
+.vc-captions-recap-banner-main > svg:first-child {
+    flex: none;
+    color: var(--text-brand, var(--brand-360, #949cf7));
+}
+
+.vc-captions-recap-banner-main b {
+    color: var(--header-primary, var(--text-strong, #f2f3f5));
+    font-weight: 600;
+}
+
+.vc-captions-recap-banner-main span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-captions-icon-btn.vc-captions-icon-danger:hover:not(:disabled) {
+    color: var(--status-danger, #f23f43);
+}

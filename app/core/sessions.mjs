@@ -14,7 +14,7 @@
 // Lines are appended as they arrive, and session.json is replaced atomically,
 // so a crash loses at most the line being written. Sessions left open by a
 // crash are closed on the next start.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 
@@ -193,6 +193,51 @@ export class SessionStore {
         } catch {
             return null;
         }
+    }
+
+    /**
+     * A call's saved recap (recap.json, written by the plugin's Recap), or null. Its points
+     * name lines by their position in the transcript, which only grows.
+     */
+    readRecap(id) {
+        try { return JSON.parse(readFileSync(join(this.dirFor(id), "recap.json"), "utf8")); } catch { return null; }
+    }
+
+    /** Saves a call's recap, checked and trimmed, with a readable recap.txt beside it. */
+    saveRecap(id, recap) {
+        const dir = this.dirFor(id);
+        if (!existsSync(join(dir, "session.json"))) throw new Error("That session isn't there any more.");
+        const str = (v, max) => String(v ?? "").slice(0, max);
+        const time = t => Number.isFinite(t) ? t : null;
+        const parts = (Array.isArray(recap?.parts) ? recap.parts : []).slice(0, 50).map(p => ({
+            from: time(p?.from),
+            to: time(p?.to),
+            bullets: (Array.isArray(p?.bullets) ? p.bullets : []).slice(0, 20).map(b => ({
+                text: str(b?.text, 600),
+                keys: (Array.isArray(b?.keys) ? b.keys : []).filter(k => Number.isInteger(k) && k >= 0).slice(0, 20),
+            })).filter(b => b.text.trim()),
+        }));
+        if (!parts.length) throw new Error("There's no recap to save.");
+        const clean = {
+            style: recap?.style === "detailed" ? "detailed" : "brief",
+            title: str(recap?.title, 100),
+            covered: Number.isInteger(recap?.covered) ? recap.covered : 0,
+            total: Number.isInteger(recap?.total) ? recap.total : 0,
+            saved: Date.now(),
+            parts,
+        };
+        writeJsonAtomic(join(dir, "recap.json"), clean);
+        const hm = t => t ? new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "?";
+        writeFileAtomic(join(dir, "recap.txt"), `Recap\n\n${parts.map(p => (parts.length > 1 ? `${hm(p.from)} - ${hm(p.to)}\n` : "") + p.bullets.map(b => `- ${b.text}`).join("\n")).join("\n\n")}\n`
+            + (clean.covered < clean.total ? `\n(Covers the first ${clean.covered} of ${clean.total} lines.)\n` : ""));
+        return clean;
+    }
+
+    /** Deletes a call's saved recap. */
+    deleteRecap(id) {
+        const dir = this.dirFor(id);
+        for (const f of ["recap.json", "recap.txt"]) rmSync(join(dir, f), { force: true });
+        return true;
     }
 
     /** Caption lines of a session. Skips a damaged last line instead of failing. */

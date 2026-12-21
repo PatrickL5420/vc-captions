@@ -232,8 +232,11 @@ async function handlePluginRequest(request) {
             const live = recorder.current();
             const meta = live?.id === msg.id ? live : recorder.store.list().find(x => x.id === msg.id);
             if (!meta) throw new Error("That session isn't there any more.");
-            return { meta, lines: recorder.store.read(msg.id) };
+            return { meta, lines: recorder.store.read(msg.id), recap: recorder.store.readRecap(msg.id) };
         }
+        // A call's recap from History, kept in its folder (recap.json and recap.txt).
+        case "save-recap": return recorder.store.saveRecap(String(msg.id ?? ""), msg.recap);
+        case "delete-recap": return recorder.store.deleteRecap(String(msg.id ?? ""));
         case "search": return (await recorder.store.search(String(msg.query ?? ""))) ?? null;
         case "check-update": await checkUpdate(); return updateState();
         case "add-message": return recorder.addMessage(chatLine(msg));

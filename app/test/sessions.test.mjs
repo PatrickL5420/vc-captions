@@ -78,3 +78,30 @@ test("recovers a session a crash left open and skips a half-written line", () =>
     assert.equal(store.recover(), 0, "already closed");
     assert.ok(existsSync(join(s.dir, "transcript.txt")));
 });
+
+test("a call's recap is saved with it (plus a readable copy), read back, and deleted", () => {
+    const store = fresh();
+    const s = store.create({ channel: { id: "1", name: "General", guildId: "2", guildName: "Owls" } });
+    const id = s.meta.id;
+    assert.equal(store.readRecap(id), null);
+    const t = Date.UTC(2026, 0, 1, 14, 0);
+    const saved = store.saveRecap(id, {
+        style: "detailed", title: "the whole call", covered: 40, total: 90,
+        parts: [{ from: t, to: t + 60_000, bullets: [{ text: "Mira and Jo plan tennis on Saturday", keys: [0, 3, "x", -1] }, { text: "  " }] }],
+        extra: "ignored",
+    });
+    assert.deepEqual(saved.parts[0].bullets, [{ text: "Mira and Jo plan tennis on Saturday", keys: [0, 3] }]);
+    assert.equal(saved.extra, undefined);
+    const back = store.readRecap(id);
+    assert.equal(back.style, "detailed");
+    assert.deepEqual(back.parts, saved.parts);
+    const txt = readFileSync(join(store.dirFor(id), "recap.txt"), "utf8");
+    assert.match(txt, /- Mira and Jo plan tennis on Saturday/);
+    assert.match(txt, /Covers the first 40 of 90 lines/);
+    assert.throws(() => store.saveRecap(id, { parts: [] }), /no recap/);
+    assert.throws(() => store.saveRecap("2000/nope/missing", saved), /isn't there/);
+    assert.throws(() => store.saveRecap("../x", saved), /Bad session id/);
+    store.deleteRecap(id);
+    assert.equal(store.readRecap(id), null);
+    assert.equal(existsSync(join(store.dirFor(id), "recap.txt")), false);
+});

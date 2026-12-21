@@ -18,7 +18,7 @@ import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
-import { jumpToLine, RecapCard, SelectionRecap, useRecap } from "./recap";
+import { jumpToLine, RecapBanner, RecapCard, RecapState, SelectionRecap, useRecap } from "./recap";
 
 // The same title bar button Vencord's own toolbox uses.
 const HeaderBarIcon = findComponentByCodeLazy(".HEADER_BAR_BADGE_BOTTOM,", 'position:"bottom"');
@@ -523,7 +523,30 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
     const [lines, setLines] = useState<Line[] | null>(null);
     const scroller = useRef<HTMLDivElement>(null);
     // Recap: the whole call, or lines you select.
+    // The whole-call recap is kept with the call (recap.json in its folder): it opens minimised
+    // as a banner next time. A recap of selected lines is shown over it and isn't kept.
     const recap = useRecap();
+    const picked = useRecap();
+    const [minimized, setMinimized] = useState(false);
+    const savedJson = useRef("");
+    useEffect(() => {
+        const s = recap.state;
+        if (!s || s.status !== "done" || !s.parts.length) return;
+        const keep = { style: s.style, title: s.title, covered: s.covered, total: s.total, parts: s.parts };
+        const json = JSON.stringify(keep);
+        if (json === savedJson.current) return;
+        savedJson.current = json;
+        void ask("save-recap", { id: meta.id, recap: keep }).catch(e => showToast({ text: `Couldn't save the recap: ${e instanceof Error ? e.message : e}`, variant: "critical" }));
+    }, [recap.state]);
+    const deleteRecap = () => {
+        recap.close();
+        savedJson.current = "";
+        void ask("delete-recap", { id: meta.id }).catch(() => { });
+    };
+    const wholeCall = () => {
+        setMinimized(false);
+        if (!recap.state && lines) recap.start(lines, "the whole call, in detail", "detailed");
+    };
     // Find in this call: every match highlighted, one at a time shown and scrolled to.
     const [find, setFind] = useState(query);
     const [current, setCurrent] = useState(0);
@@ -547,7 +570,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
     const [error, setError] = useState("");
     useEffect(() => {
         let gone = false;
-        ask<{ meta: SessionMeta; lines: SessionLine[]; }>("load-session", { id: meta.id }).then(
+        ask<{ meta: SessionMeta; lines: SessionLine[]; recap?: (Pick<RecapState, "title" | "style" | "parts" | "covered" | "total">) | null; }>("load-session", { id: meta.id }).then(
             r => {
                 if (gone) return;
                 const avatars = r.meta.avatars ?? {};
@@ -562,6 +585,12 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                     message: l.message ? { ...l.message, content: l.text ?? "" } : undefined,
                 }));
                 setLines(out);
+                // A recap saved with the call: shown as a banner until you open it.
+                if (r.recap?.parts?.length) {
+                    savedJson.current = JSON.stringify({ style: r.recap.style, title: r.recap.title, covered: r.recap.covered, total: r.recap.total, parts: r.recap.parts });
+                    recap.restore(r.recap, out);
+                    setMinimized(true);
+                }
                 // Where you'd read up to: Discord's NEW divider before the first line after it.
                 const readUpTo = (r.meta as { readUpTo?: number; }).readUpTo;
                 setDivider(readUpTo ? out.find(l => !l.event && !l.presence && l.t > readUpTo)?.key ?? null : null);
@@ -581,7 +610,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                     <span>{meta.title}</span>
                     <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
                 </div>
-                <button type="button" className="vc-captions-btn small" title="A detailed recap of every topic in this call" disabled={!lines?.length} onClick={() => lines && recap.start(lines, "the whole call, in detail", "detailed")}>Recap</button>
+                <button type="button" className="vc-captions-btn small" title="A detailed recap of every topic in this call" disabled={!lines?.length} onClick={wholeCall}>Recap</button>
                 <button type="button" className="vc-captions-btn small" title="Show this call's files" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}>Folder</button>
             </div>
             <div className="vc-captions-panel-search vc-captions-find">
@@ -595,12 +624,22 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                 </button>
             </div>
             <div className="vc-captions-live">
-                {recap.state && (
-                    <div className="vc-captions-recap-float">
-                        <RecapCard state={recap.state} onJump={k => jumpToLine(scroller.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
-                    </div>
-                )}
-                {lines && <SelectionRecap scroller={scroller} lines={lines} onRecap={picked => recap.start(picked, `${picked.length} selected line${picked.length === 1 ? "" : "s"}`)} />}
+                {picked.state
+                    ? (
+                        <div className="vc-captions-recap-float">
+                            <RecapCard state={picked.state} onJump={k => jumpToLine(scroller.current, k)} onRetry={picked.retry} onMore={picked.more} onClose={picked.close} onOpenSettings={onOpenSettings} />
+                        </div>
+                    )
+                    : recap.state && (
+                        // Minimised, it takes its own room above the transcript instead of covering it.
+                        <div className={minimized ? "vc-captions-recap-bannerwrap" : "vc-captions-recap-float"}>
+                            {minimized
+                                ? <RecapBanner state={recap.state} onExpand={() => setMinimized(false)} onDelete={deleteRecap} />
+                                : <RecapCard state={recap.state} onJump={k => jumpToLine(scroller.current, k)} onRetry={recap.retry} onMore={recap.more}
+                                    onMinimize={() => setMinimized(true)} onDelete={deleteRecap} onOpenSettings={onOpenSettings} />}
+                        </div>
+                    )}
+                {lines && <SelectionRecap scroller={scroller} lines={lines} onRecap={sel => picked.start(sel, `${sel.length} selected line${sel.length === 1 ? "" : "s"}`)} />}
                 <div className="vc-captions-panel-scroller" ref={scroller}>
                     {error && <div className="vc-captions-panel-empty">{error}</div>}
                     {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}

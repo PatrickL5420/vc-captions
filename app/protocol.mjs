@@ -22,7 +22,8 @@
 //           before?: [earlier points, for Continue] }:
 //           a few bullet points by a model on Groq or Gemini (settings.recapProvider), from
 //           the first line, answered with { bullets: [{ text, lines: [indexes] }], model,
-//           next: index to carry on from, or null when it covered every line }), "mark-read" ({ t }: read up to)
+//           next: index to carry on from, or null when it covered every line }), "save-recap" ({ id, recap }: keep a call's recap with it), "delete-recap" ({ id }),
+//           "mark-read" ({ t }: read up to)
 //
 // App -> plugin, newline-delimited JSON:
 //   { type: "caption", userId, text, final }
