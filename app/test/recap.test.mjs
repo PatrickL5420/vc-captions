@@ -171,3 +171,20 @@ test("Continue sends the points so far as context, to build on a topic cut off b
     assert.doesNotMatch(prior, /Point 0 /);
     assert.equal(formatPrior([]), "");
 });
+
+test("events are sent in brackets as context, and the model is told what they are", async () => {
+    seen.length = 0;
+    handler = () => answer([{ text: "Jo joined and agreed", lines: [2] }]);
+    const withNotes = [
+        { t: t0, note: "Jo Park joined the call" },
+        { t: t0 + 1000, name: "Jo Park", text: "count me in" },
+        { t: t0 + 2000, note: "captions were turned off: nothing was captured until they're back on" },
+        { t: t0 + 9000, note: "captions back on" },
+    ];
+    await recap(withNotes, { key: "k" });
+    const sent = seen[0].body.messages[1].content;
+    assert.match(sent, /^\[1\] .* \(Jo Park joined the call\)$/m);
+    assert.match(sent, /^\[2\] .* Jo Park: count me in$/m);
+    assert.match(sent, /^\[4\] .* \(captions back on\)$/m);
+    assert.match(seen[0].body.messages[0].content, /Lines in brackets are events/);
+});

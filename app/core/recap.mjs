@@ -73,7 +73,8 @@ const urlFor = provider => process.env.VC_RECAP_URL ?? provider.url;
 
 const MAX_LINES = 600;
 
-const ABOUT = `The lines are live speech-to-text captions (they contain recognition mistakes: read past them) and chat messages, each numbered.`;
+const ABOUT = `The lines are live speech-to-text captions (they contain recognition mistakes: read past them) and chat messages, each numbered.
+Lines in brackets are events, for context: people joining or leaving, streams starting or stopping, and captions being turned off and back on (nothing was captured in between, so don't treat that gap as a topic). Use them to understand who was there and when; only mention them when it matters, e.g. who left before a decision.`;
 const ANSWER = `Answer only with JSON: {"bullets":[{"text":"...","lines":[numbers of the lines it comes from]}]}`;
 
 /**
@@ -105,7 +106,9 @@ export function formatLines(lines, maxChars = PROVIDERS.groq.maxChars) {
         const l = lines[i];
         const time = new Date(l.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const where = l.channel ? ` (in #${l.channel})` : "";
-        const row = `[${i + 1}] ${time} ${l.name}${where}: ${String(l.text).replace(/\s+/g, " ").trim()}`;
+        const row = l.note
+            ? `[${i + 1}] ${time} (${String(l.note).replace(/\s+/g, " ").trim()})`
+            : `[${i + 1}] ${time} ${l.name}${where}: ${String(l.text).replace(/\s+/g, " ").trim()}`;
         if (chars + row.length > maxChars && out.length) break;
         out.push(row);
         chars += row.length + 1;

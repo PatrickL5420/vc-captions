@@ -18,11 +18,12 @@
 //           build), "add-message" (a chat message shown in the Live tab,
 //           saved with the session while captions record), "add-presence" ({ at, userId,
 //           name, avatar, presence: "joined"|"left", self }: someone joined or left the
-//           call, saved with its session), "recap" ({ lines: [{ t, name, text, channel? }], style?: "brief" | "detailed",
+//           call, saved with its session), "recap" ({ lines: [{ t, name, text, channel? } or { t, note }], style?: "brief" | "detailed",
 //           before?: [earlier points, for Continue] }:
 //           a few bullet points by a model on Groq or Gemini (settings.recapProvider), from
 //           the first line, answered with { bullets: [{ text, lines: [indexes] }], model,
-//           next: index to carry on from, or null when it covered every line }), "save-recap" ({ id, recap }: keep a call's recap with it), "delete-recap" ({ id }),
+//           next: index to carry on from, or null when it covered every line }), "folder-path" ({ which: "session" (with id) | "sessions" |
+//           "logs" | "data" }: answered with { path }, for the plugin to open), "save-recap" ({ id, recap }: keep a call's recap with it), "delete-recap" ({ id }),
 //           "mark-read" ({ t }: read up to)
 //
 // App -> plugin, newline-delimited JSON:

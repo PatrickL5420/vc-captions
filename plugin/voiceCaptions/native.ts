@@ -6,7 +6,7 @@
 
 import { spawn } from "child_process";
 import type { IpcMainInvokeEvent } from "electron";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import { createConnection, Socket } from "net";
 import { homedir } from "os";
 import { dirname, join } from "path";
@@ -180,6 +180,21 @@ function launcherCandidates(customPath: string) {
  * Starts the VoiceCaptions app in the background (it shows a tray icon, not a window or
  * a browser tab). Returns an error message, or "" on success.
  */
+/**
+ * Opens a folder in Explorer from Vesktop, which is in front, so Windows brings the window
+ * forward (one opened by the background app stays behind). Folders only: opening anything
+ * else could run it. Returns "" or what went wrong.
+ */
+export async function openFolder(_: IpcMainInvokeEvent, path: string) {
+    try {
+        if (typeof path !== "string" || !statSync(path).isDirectory()) return "That isn't a folder.";
+        const { shell } = await import("electron");
+        return await shell.openPath(path);
+    } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+    }
+}
+
 export function launchApp(_: IpcMainInvokeEvent, customPath: string) {
     const launcher = launcherCandidates(customPath).find(p => existsSync(p));
     if (!launcher) return "VoiceCaptions isn't installed. Install it, or set its path in the plugin settings.";

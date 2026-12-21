@@ -25,7 +25,7 @@ import { findComponentByCodeLazy } from "@webpack";
 import { ChannelStore, GuildMemberStore, GuildStore, MediaEngineStore, SelectedChannelStore, showToast, useEffect, UserStore, useState, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import { GateOptions, SpeakerTap } from "./audio";
-import { getApp, handleAppMessage, setConnected, setRequester, useApp } from "./appstate";
+import { getApp, handleAppMessage, setConnected, setFolderOpener, setRequester, useApp } from "./appstate";
 import { actions, AppSettingsPanel } from "./appui";
 import { captions, Presence, Who } from "./captions";
 import { channelContextMenu, configureWatch, onMessageCreate, WatchedChannels } from "./messages";
@@ -880,6 +880,7 @@ export default definePlugin({
         });
         stopTilesWatch = onTilesChanged(n => overlay?.setSuppressed(n > 0));
         setRequester((cmd, args) => Native.request(cmd, args ?? {}));
+        setFolderOpener(path => Native.openFolder(path));
         configureWatch({
             getWatched: () => settings.store.watchedChannels,
             setWatched: ids => { settings.store.watchedChannels = ids; },

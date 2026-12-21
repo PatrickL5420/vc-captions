@@ -160,10 +160,15 @@ async function runRecap(msg) {
     const sent = []; // index in msg.lines of each line sent
     const lines = [];
     msg.lines.forEach((l, i) => {
+        if (i >= 2000) return;
+        const t = Number.isFinite(l?.t) ? l.t : Date.now();
+        // A note: an event sent for context (someone joined or left, a stream, captions off).
+        const note = typeof l?.note === "string" ? str(l.note, 200).trim() : "";
+        if (note) { sent.push(i); lines.push({ t, note }); return; }
         const text = str(l?.text, 4000);
-        if (!text.trim() || i >= 2000) return;
+        if (!text.trim()) return;
         sent.push(i);
-        lines.push({ t: Number.isFinite(l?.t) ? l.t : Date.now(), name: str(l?.name, 100) || "Someone", text, channel: l?.channel ? str(l.channel, 100) : null });
+        lines.push({ t, name: str(l?.name, 100) || "Someone", text, channel: l?.channel ? str(l.channel, 100) : null });
     });
     const started = Date.now();
     const provider = PROVIDERS[settings.recapProvider] ? settings.recapProvider : "groq";
@@ -233,6 +238,17 @@ async function handlePluginRequest(request) {
             const meta = live?.id === msg.id ? live : recorder.store.list().find(x => x.id === msg.id);
             if (!meta) throw new Error("That session isn't there any more.");
             return { meta, lines: recorder.store.read(msg.id), recap: recorder.store.readRecap(msg.id) };
+        }
+        // Where a folder is, for the plugin to open: Vesktop is in front, so Windows brings the
+        // window it opens forward (one opened by this background app stays behind Discord).
+        case "folder-path": {
+            const which = String(msg.which ?? "");
+            const path = which === "session" ? recorder.store.dirFor(String(msg.id ?? ""))
+                : which === "sessions" ? SESSIONS_DIR : which === "logs" ? LOG_DIR : which === "data" ? DATA_DIR : null;
+            if (!path) throw new Error("Bad folder");
+            if (which === "session" && !existsSync(path)) throw new Error("That call's folder isn't there any more.");
+            mkdirSync(path, { recursive: true });
+            return { path };
         }
         // A call's recap from History, kept in its folder (recap.json and recap.txt).
         case "save-recap": return recorder.store.saveRecap(String(msg.id ?? ""), msg.recap);

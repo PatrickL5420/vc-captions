@@ -10,7 +10,7 @@ import { copyToClipboard } from "@utils/clipboard";
 import { showToast, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
-import { AppModel, ask, getApp, useApp } from "./appstate";
+import { AppModel, ask, getApp, openFolder, useApp } from "./appstate";
 
 /** Set by index.tsx, so these screens can start the app or run the mic test. */
 export const actions = {
@@ -281,7 +281,7 @@ export function AppSettingsPanel() {
             <h3>Sessions</h3>
             <Toggle label="Save sessions" note="Keeps each call's transcript on this PC, for the History tab." checked={s.saveSessions} onChange={v => void save({ saveSessions: v })} />
             <div className="vc-captions-actions">
-                <button type="button" className="vc-captions-btn small" onClick={() => void run("open-session")}>Open sessions folder</button>
+                <button type="button" className="vc-captions-btn small" onClick={() => void openFolder("sessions").catch(e => showToast({ text: e.message, variant: "critical" }))}>Open sessions folder</button>
             </div>
 
             <h3>App</h3>
@@ -289,7 +289,7 @@ export function AppSettingsPanel() {
             <UpdateRow />
             <div className="vc-captions-actions">
                 <button type="button" className="vc-captions-btn small" onClick={() => actions.testMic()}>Test microphone</button>
-                <button type="button" className="vc-captions-btn small" onClick={() => void run("open-logs")}>Open log folder</button>
+                <button type="button" className="vc-captions-btn small" onClick={() => void openFolder("logs").catch(e => showToast({ text: e.message, variant: "critical" }))}>Open log folder</button>
                 <button type="button" className="vc-captions-btn small" onClick={() => void copyToClipboard(diagnostics()).then(() => showToast({ text: "Diagnostics copied", variant: "success" }))}>Copy diagnostics</button>
             </div>
         </div>

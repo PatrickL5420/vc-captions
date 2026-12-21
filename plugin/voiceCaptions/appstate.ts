@@ -146,6 +146,28 @@ export async function ask<T = unknown>(cmd: string, args: Record<string, unknown
     return res.result as T;
 }
 
+/* Opening folders: the app says where, and Vesktop (in front) opens it, so Explorer comes to
+   the front instead of behind Discord. */
+let folderOpener: ((path: string) => Promise<string>) | null = null;
+export function setFolderOpener(open: typeof folderOpener) { folderOpener = open; }
+
+const OLD_FOLDER_CMD = { session: "open-session", sessions: "open-session", logs: "open-logs", data: "open-data" } as const;
+
+/** Opens a call's folder (with id), or the sessions, logs or data folder. Throws with a message. */
+export async function openFolder(which: keyof typeof OLD_FOLDER_CMD, id?: string) {
+    let path: string;
+    try {
+        ({ path } = await ask<{ path: string; }>("folder-path", { which, id }));
+    } catch (e) {
+        // An app from before 2.12.0 opens it itself.
+        if (e instanceof Error && /Unknown request/.test(e.message)) { await ask(OLD_FOLDER_CMD[which], id ? { id } : {}); return; }
+        throw e;
+    }
+    const problem = folderOpener ? await folderOpener(path) : "";
+    if (!folderOpener) await ask(OLD_FOLDER_CMD[which], id ? { id } : {});
+    if (problem) throw new Error(`Couldn't open the folder: ${problem}`);
+}
+
 export async function refresh() {
     try {
         const s = await ask<Omit<AppState, "connected" | "authed" | "oldApp">>("state");

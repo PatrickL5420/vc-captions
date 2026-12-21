@@ -48,6 +48,39 @@ export interface RecapState {
 export type RecapStyle = "brief" | "detailed";
 
 const spoken = (l: RecapLine) => !l.event && !l.presence && !!l.text.trim();
+
+/* Events sent along as context: who joined or left, streams, and where captions were off.
+   (Mutes, deafens and cameras would mostly be noise.) */
+const CONTEXT_PRESENCE: Record<string, string> = {
+    joined: "joined the call",
+    left: "left the call",
+    streaming: "started streaming",
+    "stream-ended": "stopped streaming",
+};
+
+/** The note an event line is sent as, or null if it isn't sent. */
+function noteFor(l: RecapLine) {
+    if (l.presence) return CONTEXT_PRESENCE[l.presence] ? `${l.self ? "You" : l.name} ${CONTEXT_PRESENCE[l.presence]}` : null;
+    if (l.event === "stopped") return "captions were turned off: nothing was captured until they're back on";
+    if (l.event === "started") return "captions back on";
+    return null;
+}
+
+/**
+ * The lines a recap reads: what was said, plus notes for joins, leaves, streams and caption
+ * gaps. Captions starting before anything was said, or stopping after the last thing, aren't
+ * gaps, so those are left out.
+ */
+function recapLines(lines: RecapLine[]) {
+    const firstSaid = lines.findIndex(spoken);
+    let lastSaid = -1;
+    lines.forEach((l, i) => { if (spoken(l)) lastSaid = i; });
+    return lines.filter((l, i) => {
+        if (spoken(l)) return true;
+        if (l.event) return i > firstSaid && i < lastSaid && firstSaid >= 0;
+        return noteFor(l) != null;
+    });
+}
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 /** A recap of lines, kept in component state: start() (again to redo), more() for the next part. */
@@ -63,7 +96,10 @@ export function useRecap() {
             style,
             // Continue: what's been recapped so far, so the next part has context.
             before,
-            lines: rest.map(l => ({ t: l.t, name: l.self ? "You" : l.name, text: l.text, channel: l.message?.channelName })),
+            lines: rest.map(l => {
+                const note = spoken(l) ? null : noteFor(l);
+                return note ? { t: l.t, note } : { t: l.t, name: l.self ? "You" : l.name, text: l.text, channel: l.message?.channelName };
+            }),
         }).then(
             r => {
                 if (id !== run.current) return;
@@ -86,9 +122,9 @@ export function useRecap() {
 
     const start = (lines: RecapLine[], title: string, style: RecapStyle = "brief") => {
         const id = ++run.current;
-        const sent = lines.filter(spoken);
+        const sent = recapLines(lines);
         last.current = { lines, title, sent, style };
-        if (!sent.length) {
+        if (!sent.some(spoken)) {
             setState({ title, style, status: "error", error: "There's nothing said to recap here.", parts: [], total: 0, covered: 0 });
             return;
         }
@@ -104,7 +140,7 @@ export function useRecap() {
     /** A recap saved with a call, shown again; Continue and Again work on it as on a new one. */
     const restore = (saved: Pick<RecapState, "title" | "style" | "parts" | "covered" | "total">, lines: RecapLine[]) => {
         run.current++;
-        last.current = { lines, title: saved.title, sent: lines.filter(spoken), style: saved.style };
+        last.current = { lines, title: saved.title, sent: recapLines(lines), style: saved.style };
         setState({ ...saved, status: "done", error: "" });
     };
     const close = () => { run.current++; setState(null); };

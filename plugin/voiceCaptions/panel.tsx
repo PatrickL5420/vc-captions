@@ -14,7 +14,7 @@ import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
 import { ChannelSectionStore, FluxDispatcher, NavigationRouter, openMediaModal, Parser, ReactDOM, SelectedChannelStore, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
-import { ask, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
+import { ask, openFolder, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
@@ -469,8 +469,11 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
     // Recap: what's new (from the NEW divider down), or lines you select.
     const recap = useRecap();
     const catchUp = () => {
-        const from = shown.findIndex(l => l.key === read.divider);
-        const lines = from >= 0 ? shown.slice(from) : shown.filter(l => read.unread.some(u => u.id === l.key));
+        // From the NEW divider (or the first unread line) down, with everything in between:
+        // events too, as Recap reads them for context.
+        const firstUnread = read.unread[0]?.id;
+        const from = shown.findIndex(l => l.key === (read.divider ?? firstUnread));
+        const lines = from >= 0 ? shown.slice(from) : shown;
         recap.start(lines, `${read.unread.length >= 50 ? "50+" : read.unread.length} new message${read.unread.length === 1 ? "" : "s"}`);
     };
     const barShown = !q && read.unread.length > 0;
@@ -605,7 +608,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                     <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
                 </div>
                 <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Recap: every topic in this call" aria-label="Recap this call" disabled={!lines?.length} onClick={wholeCall}><Icon name="sparkles" size={20} /></button>
-                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Open this call's folder" aria-label="Open this call's folder" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}><Icon name="folder" size={20} /></button>
+                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Open this call's folder" aria-label="Open this call's folder" onClick={() => void openFolder("session", meta.id).catch(e => showToast({ text: e.message, variant: "critical" }))}><Icon name="folder" size={20} /></button>
             </div>
             <div className="vc-captions-panel-search vc-captions-find">
                 <Icon name="search" className="vc-captions-search-icon" />
