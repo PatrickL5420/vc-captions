@@ -194,8 +194,7 @@ function WavyDivider({ event, t }: { event: "started" | "stopped"; t: number; })
     );
 }
 
-/* Gutter icons for joins, leaves and voice changes, and whether each is a "turned on" (green),
-   "turned off" (red) or neutral change. */
+/* Gutter icons (grey) for joins, leaves and voice changes; "off" ones are slashed. */
 const ARROW_IN = "M13.3 4.3a1 1 0 0 1 1.4 0l7 7a1 1 0 0 1 0 1.4l-7 7a1 1 0 0 1-1.4-1.4L18.6 13H3a1 1 0 1 1 0-2h15.6l-5.3-5.3a1 1 0 0 1 0-1.4Z";
 const ARROW_OUT = "M10.7 4.3a1 1 0 0 1 0 1.4L5.4 11H21a1 1 0 1 1 0 2H5.4l5.3 5.3a1 1 0 0 1-1.4 1.4l-7-7a1 1 0 0 1 0-1.4l7-7a1 1 0 0 1 1.4 0Z";
 const MIC = "M12 2a4 4 0 0 0-4 4v5a4 4 0 0 0 8 0V6a4 4 0 0 0-4-4ZM6 11a1 1 0 1 0-2 0 8 8 0 0 0 7 7.9V21H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-2.1a8 8 0 0 0 7-7.9 1 1 0 1 0-2 0 6 6 0 0 1-12 0Z";
