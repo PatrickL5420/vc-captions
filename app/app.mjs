@@ -567,6 +567,8 @@ http.listen(statusPort, "127.0.0.1", async () => {
         }
     }
     // Still up after 15 s: this version works, so the launcher can come back to it.
+    // (CI sets a shorter time, so its install check doesn't sit waiting.)
+    const goodAfter = Number(process.env.VC_CAPTIONS_GOOD_AFTER_MS) || 15_000;
     setTimeout(() => {
         try { markGood(); } catch (e) { log(`Couldn't record a working version: ${e.message}`); }
         try {
@@ -575,7 +577,7 @@ http.listen(statusPort, "127.0.0.1", async () => {
             if (done === "updated") log("Updated the launcher");
             else if (done === "scheduled") log("The launcher will be updated when VoiceCaptions closes");
         } catch (e) { log(`Couldn't update the launcher: ${e.message}`); }
-    }, 15_000).unref();
+    }, goodAfter).unref();
     if (migrated.length) log(`Moved ${migrated.join(", ")} to ${DATA_DIR}`);
     const recovered = recorder.store.recover();
     if (recovered) log(`Closed ${recovered} session(s) left open by an earlier crash`);

@@ -84,7 +84,7 @@ test("a previous Vencord Location that still exists is put back", () => {
 
 test("installs Vesktop only if its installer matches the release's SHA-512", async () => {
     let ran = null;
-    const version = await v.installVesktop({ run: async file => { ran = readFileSync(file, "utf8"); } });
+    const version = await v.installVesktop({ run: async file => { ran = readFileSync(file, "utf8"); }, waitMs: 0 });
     assert.equal(version, "9.9.9");
     assert.equal(ran, "pretend installer");
 
@@ -99,7 +99,7 @@ test("installs Vesktop only if its installer matches the release's SHA-512", asy
     try {
         process.env.VC_VESKTOP_RELEASES = `http://127.0.0.1:${fake.address().port}`;
         let ran2 = false;
-        await assert.rejects(v.installVesktop({ run: async () => { ran2 = true; } }), /checksum|damaged/i);
+        await assert.rejects(v.installVesktop({ run: async () => { ran2 = true; }, waitMs: 0 }), /checksum|damaged/i);
         assert.equal(ran2, false);
     } finally {
         process.env.VC_VESKTOP_RELEASES = before;

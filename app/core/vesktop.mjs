@@ -190,7 +190,7 @@ export function parseLatestYml(text) {
  * Installs Vesktop from its official GitHub release: the installer is checked against the
  * SHA-512 in the release's latest.yml, then runs silently for this Windows user.
  */
-export async function installVesktop({ log = () => { }, run = runInstaller } = {}) {
+export async function installVesktop({ log = () => { }, run = runInstaller, waitMs = 90_000 } = {}) {
     const ua = { "User-Agent": "VoiceCaptions-setup" };
     const yml = await fetch(`${releases()}/latest.yml`, { headers: ua });
     if (!yml.ok) throw new Error(`Couldn't find Vesktop's latest release (HTTP ${yml.status}).`);
@@ -204,7 +204,7 @@ export async function installVesktop({ log = () => { }, run = runInstaller } = {
         log("Installing Vesktop");
         await run(file);
         // Its installer can hand over to a second process and exit early: give it time.
-        const end = Date.now() + 90_000;
+        const end = Date.now() + waitMs;
         while (WIN && !vesktopExe() && Date.now() < end) await new Promise(r => setTimeout(r, 1000));
     } finally {
         rmSync(file, { force: true });

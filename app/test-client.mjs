@@ -97,6 +97,8 @@ socket.on("connect", async () => {
         if (!args.fast) await new Promise(r => setTimeout(r, 100));
     }
     // Wait for every speaker's final (at most 60 s), then for --hold.
-    await Promise.race([allFinalPromise, new Promise(r => setTimeout(r, 60_000))]);
+    let backstop;
+    await Promise.race([allFinalPromise, new Promise(r => { backstop = setTimeout(r, 60_000); })]);
+    clearTimeout(backstop); // or it keeps the client running for the full minute
     setTimeout(() => socket.end(), 500 + Number(args.hold) * 1000);
 });
