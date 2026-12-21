@@ -73,11 +73,26 @@ const urlFor = provider => process.env.VC_RECAP_URL ?? provider.url;
 
 const MAX_LINES = 600;
 
-const INSTRUCTIONS = `You summarise a stretch of a Discord voice call for someone who missed it.
-The lines are live speech-to-text captions (they contain recognition mistakes: read past them) and chat messages, each numbered.
+const ABOUT = `The lines are live speech-to-text captions (they contain recognition mistakes: read past them) and chat messages, each numbered.`;
+const ANSWER = `Answer only with JSON: {"bullets":[{"text":"...","lines":[numbers of the lines it comes from]}]}`;
+
+/**
+ * Two styles. "brief": a few short points to catch up quickly, mid-call (what you missed, or
+ * selected lines). "detailed": the whole call, read afterwards, so it covers every topic.
+ */
+const INSTRUCTIONS = {
+    brief: `You summarise a stretch of a Discord voice call for someone who missed it.
+${ABOUT}
 Write 2 to 5 bullet points covering what actually matters: decisions, plans, questions asked, news, anything addressed to someone. Fewer points for short or trivial stretches.
 Each point: at most 15 words, plain and specific, naming who said it when that matters. No intro, no filler, no opinions, nothing that wasn't said.
-Answer only with JSON: {"bullets":[{"text":"...","lines":[numbers of the lines it comes from]}]}`;
+${ANSWER}`,
+    detailed: `You write a detailed recap of a Discord voice call, to be read afterwards by someone who wasn't there.
+${ABOUT}
+Cover every topic that was discussed, in the order it came up, not just the highlights: decisions and who made them, plans and dates, questions and their answers, disagreements, news, jokes or stories that took up real time, and anything left open.
+Write about 5 to 12 bullet points (fewer for a short or trivial stretch), one per topic. Each point is one or two full sentences (at most 40 words) with the specifics: who said what, names, numbers, times, and how it ended up. No intro, no filler, no opinions, nothing that wasn't said.
+${ANSWER}`,
+};
+export const RECAP_STYLES = Object.keys(INSTRUCTIONS);
 
 /**
  * The lines as the model reads them, from the first: as many as fit in one request. Returns
@@ -110,14 +125,14 @@ export function parseRecap(content, count) {
     if (!list) throw new RecapAnswerError("The recap came back empty. Try again.");
     return list
         .map(b => ({
-            text: String(typeof b === "string" ? b : b?.text ?? b?.point ?? b?.summary ?? b?.content ?? "").replace(/^[-•*\s]+/, "").trim().slice(0, 300),
+            text: String(typeof b === "string" ? b : b?.text ?? b?.point ?? b?.summary ?? b?.content ?? "").replace(/^[-•*\s]+/, "").trim().slice(0, 400),
             lines: (Array.isArray(b?.lines) ? b.lines : [])
                 .map(Number)
                 .filter(n => Number.isInteger(n) && n >= 1 && n <= count)
                 .map(n => n - 1),
         }))
         .filter(b => b.text)
-        .slice(0, 6);
+        .slice(0, 14);
 }
 
 /** An answer that came back but couldn't be used: worth trying the next model. */
@@ -147,7 +162,7 @@ function failure(name, status, body, headers) {
  * "gemini") and its key. A long stretch is recapped from its start: count says how many
  * lines this covers. Returns { bullets: [{ text, lines: [indexes into lines] }], model, count }.
  */
-export async function recap(lines, { provider: id = "groq", key, signal, fetchImpl = fetch, onNote } = {}) {
+export async function recap(lines, { provider: id = "groq", style = "brief", key, signal, fetchImpl = fetch, onNote } = {}) {
     const provider = PROVIDERS[id] ?? PROVIDERS.groq;
     const { name } = provider;
     if (!key) throw new Error(`Add a free ${name} API key in VoiceCaptions' settings to use Recap.`);
@@ -168,7 +183,7 @@ export async function recap(lines, { provider: id = "groq", key, signal, fetchIm
                     // Includes a reasoning model's (short) reasoning, which comes back separately.
                     max_tokens: provider.maxTokens ?? 4000,
                     response_format: provider.format ? recapSchema(provider.format === "strict") : { type: "json_object" },
-                    messages: [{ role: "system", content: INSTRUCTIONS }, { role: "user", content: text }],
+                    messages: [{ role: "system", content: INSTRUCTIONS[style] ?? INSTRUCTIONS.brief }, { role: "user", content: text }],
                 }),
                 signal: signal ?? AbortSignal.timeout(30_000),
             });

@@ -42,6 +42,9 @@ export interface RecapState {
     covered: number;
 }
 
+/** brief: a few short points, to catch up mid-call. detailed: every topic, to read afterwards. */
+export type RecapStyle = "brief" | "detailed";
+
 const spoken = (l: RecapLine) => !l.event && !l.presence && !!l.text.trim();
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 
@@ -49,12 +52,13 @@ const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 export function useRecap() {
     const [state, setState] = useState<RecapState | null>(null);
     const run = useRef(0);
-    const last = useRef<{ lines: RecapLine[]; title: string; sent: RecapLine[]; } | null>(null);
+    const last = useRef<{ lines: RecapLine[]; title: string; sent: RecapLine[]; style: RecapStyle; } | null>(null);
 
     // Recaps sent[from...], as far as one request goes, and adds it as a part.
-    const request = (id: number, sent: RecapLine[], from: number) => {
+    const request = (id: number, sent: RecapLine[], from: number, style: RecapStyle) => {
         const rest = sent.slice(from);
         ask<{ bullets: { text: string; lines: number[]; }[]; next: number | null; }>("recap", {
+            style,
             lines: rest.map(l => ({ t: l.t, name: l.self ? "You" : l.name, text: l.text, channel: l.message?.channelName })),
         }).then(
             r => {
@@ -76,25 +80,25 @@ export function useRecap() {
         );
     };
 
-    const start = (lines: RecapLine[], title: string) => {
+    const start = (lines: RecapLine[], title: string, style: RecapStyle = "brief") => {
         const id = ++run.current;
         const sent = lines.filter(spoken);
-        last.current = { lines, title, sent };
+        last.current = { lines, title, sent, style };
         if (!sent.length) {
             setState({ title, status: "error", error: "There's nothing said to recap here.", parts: [], total: 0, covered: 0 });
             return;
         }
         setState({ title, status: "loading", error: "", parts: [], total: sent.length, covered: 0 });
-        request(id, sent, 0);
+        request(id, sent, 0, style);
     };
     /** Continue: recap the next stretch, added under what's there. */
     const more = () => {
         if (!state || !last.current || state.status === "loading" || state.covered >= state.total) return;
         setState({ ...state, status: "loading", error: "" });
-        request(run.current, last.current.sent, state.covered);
+        request(run.current, last.current.sent, state.covered, last.current.style);
     };
     const close = () => { run.current++; setState(null); };
-    const retry = () => { if (last.current) start(last.current.lines, last.current.title); };
+    const retry = () => { if (last.current) start(last.current.lines, last.current.title, last.current.style); };
     return { state, start, more, close, retry };
 }
 

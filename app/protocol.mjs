@@ -18,7 +18,7 @@
 //           build), "add-message" (a chat message shown in the Live tab,
 //           saved with the session while captions record), "add-presence" ({ at, userId,
 //           name, avatar, presence: "joined"|"left", self }: someone joined or left the
-//           call, saved with its session), "recap" ({ lines: [{ t, name, text, channel? }] }:
+//           call, saved with its session), "recap" ({ lines: [{ t, name, text, channel? }], style?: "brief" | "detailed" }:
 //           a few bullet points by a model on Groq or Gemini (settings.recapProvider), from
 //           the first line, answered with { bullets: [{ text, lines: [indexes] }], model,
 //           next: index to carry on from, or null when it covered every line }), "mark-read" ({ t }: read up to)

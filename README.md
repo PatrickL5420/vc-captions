@@ -106,7 +106,7 @@ Recap writes a few short points about part of a call, only when you ask:
 
 - **What you missed:** click **Recap** on the "new messages" bar. It covers everything from the NEW divider down, and doesn't mark anything as read.
 - **Some lines:** select text across the lines you want, then click the **Recap** button that appears over the selection once you let go. It follows the selection as you scroll and stays until you click elsewhere.
-- **A saved call:** **Recap** at the top of the call in History.
+- **A saved call:** **Recap** at the top of the call in History. This one is detailed, as it's for reading afterwards: a point per topic, in the order they came up, each a sentence or two with who said what, names, numbers and how it ended. The other two are kept short, for catching up mid-call.
 
 Click a point to go to where it was said. Recap uses a cloud model, so the lines you recap are sent to the service you pick under **Recap** in VoiceCaptions' settings. Each has its own key, which stays in the app on your PC, like the Deepgram key:
 

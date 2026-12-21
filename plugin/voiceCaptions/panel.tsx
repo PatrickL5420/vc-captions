@@ -581,7 +581,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                     <span>{meta.title}</span>
                     <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
                 </div>
-                <button type="button" className="vc-captions-btn small" title="A few short points about this call" disabled={!lines?.length} onClick={() => lines && recap.start(lines, "the whole call")}>Recap</button>
+                <button type="button" className="vc-captions-btn small" title="A detailed recap of every topic in this call" disabled={!lines?.length} onClick={() => lines && recap.start(lines, "the whole call, in detail", "detailed")}>Recap</button>
                 <button type="button" className="vc-captions-btn small" title="Show this call's files" onClick={() => void ask("open-session", { id: meta.id }).catch(() => { })}>Folder</button>
             </div>
             <div className="vc-captions-panel-search vc-captions-find">

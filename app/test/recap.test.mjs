@@ -141,3 +141,15 @@ test("Gemini: when every model fails, the error is the useful one, not the last 
     handler = body => body.model === "gemini-helium" ? { status: 503, body: { error: { message: "The model is overloaded." } } } : answer([{ text: "Fine", lines: [1] }]);
     assert.equal((await recap(lines, { provider: "gemini", key: "k" })).model, "gemini-3.5-flash-lite");
 });
+
+test("the detailed style (a whole call, read afterwards) asks for every topic, in more words", async () => {
+    seen.length = 0;
+    handler = () => answer(Array.from({ length: 12 }, (_, i) => ({ text: `Topic ${i}: ${"detail ".repeat(20)}`, lines: [1] })));
+    const brief = await recap(lines, { key: "k" });
+    const detailed = await recap(lines, { key: "k", style: "detailed" });
+    assert.match(seen[0].body.messages[0].content, /2 to 5 bullet points/);
+    assert.match(seen[1].body.messages[0].content, /every topic/);
+    assert.equal(detailed.bullets.length, 12);
+    assert.ok(detailed.bullets[0].text.length > 100);
+    assert.equal(brief.bullets.length, 12, "the limit is the same; the instructions differ");
+});
