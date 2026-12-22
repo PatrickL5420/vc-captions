@@ -1421,3 +1421,21 @@ button.vc-captions-recap-point:hover {
 .vc-captions-select:disabled {
     opacity: 0.5;
 }
+
+/* The panel's own error, if it breaks. */
+.vc-captions-panel-title {
+    flex: 1;
+    color: var(--header-primary, var(--text-strong, #f2f3f5));
+    font-weight: 600;
+}
+
+.vc-captions-panel-error {
+    padding: 0.5rem;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-base-lowest, #1e1f22);
+    color: var(--text-feedback-critical, var(--text-danger, #f23f43));
+    font-family: var(--font-code, monospace);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+    user-select: text;
+}

@@ -19,6 +19,7 @@ import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
 import { Icon } from "./icons";
+import { PLUGIN_VERSION } from "./version";
 import { Clip, clipFor, play, stopPlayback, useLiveClips, usePlayback } from "./voice";
 import { jumpToLine, RecapBanner, RecapCard, RecapState, SelectionRecap, useRecap } from "./recap";
 
@@ -344,7 +345,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
     const marked = query || mark;
     // Recorded voice: the clip each caption came from, for its play buttons.
     const playing = usePlayback();
-    const clipOf = (l: Line) => clips?.length && l.userId && !l.message && !l.presence && !l.event ? clipFor(clips, l.userId, l.t) : null;
+    const clipOf = (l: Line): Clip | null => clips?.length && l.userId && !l.message && !l.presence && !l.event ? clipFor(clips, l.userId, l.t) : null;
     const playFrom = (i: number) => {
         const seen = new Set<string>();
         const list: Clip[] = [];
@@ -809,6 +810,30 @@ function CaptionsIcon({ unread }: { unread: boolean; }) {
     );
 }
 
+/** What the panel shows if it breaks: what went wrong, a way to copy the details, and close. */
+function PanelError({ message, stack }: { message: string; stack: string; }) {
+    return (
+        <aside className="vc-captions-panel" aria-label="Captions">
+            <header className="vc-captions-panel-head">
+                <span className="vc-captions-panel-title">Captions</span>
+                <div className="vc-captions-panel-actions">
+                    <button type="button" className="vc-captions-panel-icon" onClick={() => setPanelOpen(false)} aria-label="Close" title="Close"><CloseIcon /></button>
+                </div>
+            </header>
+            <div className="vc-captions-panel-pad">
+                <div className="vc-captions-card">
+                    <b>The captions panel hit a problem.</b>
+                    <p>Close it and open it again. If it keeps happening, copy the details and send them along with what you were doing.</p>
+                    <p className="vc-captions-panel-error">{message}</p>
+                    <div className="vc-captions-actions">
+                        <button type="button" className="vc-captions-btn small" onClick={() => void copyToClipboard(`VoiceCaptions ${PLUGIN_VERSION}\n${message}\n${stack}`).then(() => showToast({ text: "Details copied", variant: "success" }))}>Copy details</button>
+                    </div>
+                </div>
+            </div>
+        </aside>
+    );
+}
+
 /** The title bar button ("Captions"): opens and closes the panel. */
 function TranscriptButtonInner({ onOpenSettings, visible }: { onOpenSettings(): void; visible: boolean; }) {
     const { open: isOpen } = usePanel();
@@ -826,7 +851,8 @@ function TranscriptButtonInner({ onOpenSettings, visible }: { onOpenSettings(): 
                 selected={isOpen}
             />
             {isOpen && ReactDOM.createPortal(
-                <ErrorBoundary noop><TranscriptPanel onOpenSettings={onOpenSettings} /></ErrorBoundary>,
+                // If the panel breaks, it says so (with details to copy) instead of vanishing.
+                <ErrorBoundary message="VoiceCaptions' panel hit a problem" fallback={PanelError}><TranscriptPanel onOpenSettings={onOpenSettings} /></ErrorBoundary>,
                 document.body
             )}
         </>
