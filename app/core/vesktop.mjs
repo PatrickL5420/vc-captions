@@ -9,6 +9,10 @@
 //
 // Vesktop keeps these files in memory and rewrites them when it changes them or quits,
 // so they're only edited while Vesktop is closed.
+//
+// A portable Vesktop (no "Uninstall Vesktop.exe" beside Vesktop.exe) keeps them in a Data
+// folder beside the exe instead of %APPDATA%\vesktop, so every Vesktop that's running or
+// installed has its own settings folder set up, not just the usual one.
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -30,8 +34,34 @@ export function vesktopDataDir() {
     return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "vesktop");
 }
 
-const stateFile = () => join(vesktopDataDir(), "state.json");
-const vencordSettingsFile = () => join(vesktopDataDir(), "settings", "settings.json");
+const stateFile = (dataDir = vesktopDataDir()) => join(dataDir, "state.json");
+const vencordSettingsFile = (dataDir = vesktopDataDir()) => join(dataDir, "settings", "settings.json");
+
+/** The settings folder of the Vesktop at exe: beside it if it's portable, as Vesktop decides. */
+export function dataDirForExe(exe) {
+    const dir = join(exe, "..");
+    return existsSync(join(dir, "Uninstall Vesktop.exe")) ? vesktopDataDir() : join(dir, "Data");
+}
+
+/** Every running Vesktop.exe, by path (Windows asked; VC_VESKTOP_RUNNING in tests). */
+export function runningVesktops() {
+    if (process.env.VC_VESKTOP_RUNNING != null) return process.env.VC_VESKTOP_RUNNING.split(";").filter(Boolean);
+    if (!WIN) return [];
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "Get-CimInstance Win32_Process -Filter \"Name='Vesktop.exe'\" | ForEach-Object { $_.ExecutablePath }"], { encoding: "utf8", windowsHide: true });
+    return [...new Set((r.stdout ?? "").split(/\r?\n/).map(s => s.trim()).filter(s => /vesktop\.exe$/i.test(s)))];
+}
+
+/**
+ * The settings folders of every Vesktop to set up: the usual one, each running one's (the
+ * one in use may be portable, or another copy), and the installed one's. No repeats.
+ */
+export function vesktopDataDirs(running = runningVesktops()) {
+    const dirs = [vesktopDataDir()];
+    const installed = vesktopExe();
+    for (const exe of [...running, ...(installed ? [installed] : [])]) dirs.push(dataDirForExe(exe));
+    return dirs.filter((d, i) => dirs.findIndex(x => samePath(x, d)) === i);
+}
 
 /** Vesktop's uninstall entries in the registry (what "Apps & features" lists), as text. */
 function uninstallEntries() {
@@ -88,8 +118,8 @@ export async function closeVesktop({ timeoutMs = 15_000 } = {}) {
     return true;
 }
 
-export function startVesktop() {
-    const exe = vesktopExe();
+/** Starts Vesktop: exe, or the installed one. */
+export function startVesktop(exe = vesktopExe()) {
     if (!exe) return false;
     const child = spawn(exe, [], { detached: true, stdio: "ignore", windowsHide: false });
     child.on("error", () => { });
@@ -114,39 +144,55 @@ function writeJson(file, data) {
 
 const samePath = (a, b) => !!a && !!b && (WIN ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
 
-/** Whether Vesktop loads Vencord from this folder. */
-export function vesktopUses(dir) {
-    return samePath(readJson(stateFile()).vencordDir, dir);
+/** Whether Vesktop (the one with this settings folder) loads Vencord from this folder. */
+export function vesktopUses(dir, dataDir = vesktopDataDir()) {
+    return samePath(readJson(stateFile(dataDir)).vencordDir, dir);
 }
 
+/*
+ * The Vencord Location each Vesktop had before, for uninstalling: { [settings folder]:
+ * location or null }. (Before 2.13.2 it held only the usual folder's, as { vencordDir }.)
+ */
+function readBackups() {
+    const b = readJson(BACKUP_FILE);
+    if ("vencordDir" in b && !b.byDataDir) return { [vesktopDataDir()]: b.vencordDir ?? null };
+    return b.byDataDir ?? {};
+}
+const backupFor = (backups, dataDir) => Object.keys(backups).find(k => samePath(k, dataDir));
+
 /** Points Vesktop's Vencord Location at dir, remembering the previous one for uninstalling. */
-export function pointVesktopAt(dir) {
-    const state = readJson(stateFile());
+export function pointVesktopAt(dir, dataDir = vesktopDataDir()) {
+    const state = readJson(stateFile(dataDir));
     if (samePath(state.vencordDir, dir)) return false;
-    if (!existsSync(BACKUP_FILE)) writeJson(BACKUP_FILE, { vencordDir: state.vencordDir ?? null });
+    const backups = readBackups();
+    if (!backupFor(backups, dataDir)) writeJson(BACKUP_FILE, { byDataDir: { ...backups, [dataDir]: state.vencordDir ?? null } });
     state.vencordDir = dir;
-    writeJson(stateFile(), state);
+    writeJson(stateFile(dataDir), state);
     return true;
 }
 
 /** Switches the plugin on in Vencord's settings, keeping everything else. */
-export function enablePlugin() {
-    const settings = readJson(vencordSettingsFile());
+export function enablePlugin(dataDir = vesktopDataDir()) {
+    const settings = readJson(vencordSettingsFile(dataDir));
     settings.plugins ??= {};
     if (settings.plugins[PLUGIN_NAME]?.enabled === true) return false;
     settings.plugins[PLUGIN_NAME] = { ...settings.plugins[PLUGIN_NAME], enabled: true };
-    writeJson(vencordSettingsFile(), settings);
+    writeJson(vencordSettingsFile(dataDir), settings);
     return true;
 }
 
-/** Uninstalling: Vesktop goes back to the Vencord it used before (its own, by default). */
-export function restoreVesktop(dir) {
-    const state = readJson(stateFile());
-    if (samePath(state.vencordDir, dir)) {
-        const previous = readJson(BACKUP_FILE).vencordDir;
+/** Uninstalling: each Vesktop goes back to the Vencord it used before (its own, by default). */
+export function restoreVesktop(dir, dataDirs = vesktopDataDirs([])) {
+    const backups = readBackups();
+    const all = [...dataDirs, ...Object.keys(backups)].filter((d, i, a) => a.findIndex(x => samePath(x, d)) === i);
+    for (const dataDir of all) {
+        const state = readJson(stateFile(dataDir));
+        if (!samePath(state.vencordDir, dir)) continue;
+        const key = backupFor(backups, dataDir);
+        const previous = key ? backups[key] : null;
         if (previous && existsSync(previous)) state.vencordDir = previous;
         else delete state.vencordDir;
-        writeJson(stateFile(), state);
+        writeJson(stateFile(dataDir), state);
     }
     rmSync(BACKUP_FILE, { force: true });
 }

@@ -21,7 +21,7 @@ import { parseArgs } from "node:util";
 import { writeLogFile } from "./core/log.mjs";
 import { APP_DIR } from "./core/paths.mjs";
 import {
-    closeVesktop, enablePlugin, installVesktop, pointVesktopAt, restoreVesktop, startVesktop, syncVencord, vesktopExe, vesktopWhereabouts,
+    closeVesktop, enablePlugin, installVesktop, pointVesktopAt, restoreVesktop, runningVesktops, startVesktop, syncVencord, vesktopDataDirs, vesktopExe, vesktopWhereabouts,
 } from "./core/vesktop.mjs";
 
 const { values: args } = parseArgs({
@@ -42,7 +42,8 @@ const log = line => {
 async function install(root) {
     let code = 0;
     let installedNow = false;
-    if (args.vesktop && !vesktopExe()) {
+    // Not when a Vesktop is running from somewhere else (a portable one): that's the one in use.
+    if (args.vesktop && !vesktopExe() && !runningVesktops().length) {
         try {
             await installVesktop({ log });
             installedNow = !!vesktopExe();
@@ -52,23 +53,35 @@ async function install(root) {
             code = 2;
         }
     }
+    // Which Vesktop is in use (it may be portable, or a copy other than the installed one):
+    // its settings are what count, and it's the one to start again.
+    const running = runningVesktops();
     const wasRunning = await closeVesktop();
-    if (wasRunning) log("Closed Vesktop to set it up");
+    if (wasRunning) log(`Closed Vesktop to set it up${running.length ? ` (${running.join(", ")})` : ""}`);
     const dir = join(root, "vencord");
     if (syncVencord(join(APP_DIR, "vencord"), dir, version)) log(`Installed the VoiceCaptions plugin ${version}`);
-    // Even without Vesktop yet: when it's installed later, it starts with the plugin.
-    if (pointVesktopAt(dir)) log(`Vesktop now loads Vencord from ${dir}`);
-    if (enablePlugin()) log("Switched the VoiceCaptions plugin on");
+    // Every Vesktop's settings, even without Vesktop yet: when it's installed later, it
+    // starts with the plugin.
+    for (const dataDir of vesktopDataDirs(running)) {
+        if (pointVesktopAt(dir, dataDir)) log(`Vesktop (settings in ${dataDir}) now loads Vencord from ${dir}`);
+        if (enablePlugin(dataDir)) log(`Switched the VoiceCaptions plugin on (${dataDir})`);
+    }
     const noLaunch = args["no-launch"] || process.env.VC_CAPTIONS_NO_LAUNCH === "1";
-    if (!noLaunch && (wasRunning || installedNow) && startVesktop()) log("Started Vesktop");
+    if (!noLaunch && wasRunning && running.length) {
+        for (const exe of running) if (startVesktop(exe)) log(`Started Vesktop (${exe})`);
+    } else if (!noLaunch && (wasRunning || installedNow) && startVesktop()) log("Started Vesktop");
     return code;
 }
 
 async function uninstall(root) {
+    const running = runningVesktops();
     const wasRunning = await closeVesktop();
-    restoreVesktop(join(root, "vencord"));
+    restoreVesktop(join(root, "vencord"), vesktopDataDirs(running));
     log("Vesktop uses its own Vencord again");
-    if (wasRunning && process.env.VC_CAPTIONS_NO_LAUNCH !== "1") startVesktop();
+    if (wasRunning && process.env.VC_CAPTIONS_NO_LAUNCH !== "1") {
+        if (running.length) for (const exe of running) startVesktop(exe);
+        else startVesktop();
+    }
     return 0;
 }
 

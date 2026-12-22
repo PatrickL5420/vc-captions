@@ -33,7 +33,7 @@ import { PRESENCE_TEXT } from "./core/sessions.mjs";
 import { DEFAULTS, loadSettings, saveSettings } from "./core/settings.mjs";
 import { startTray } from "./core/tray.mjs";
 import { canSelfUpdate, checkForUpdate, cleanOldVersions, compareVersions, hiddenStart, installRoot, installUpdate, launcherPath, markGood, refreshLauncher, refreshStarter, releasesPage, retargetShortcuts, VERSION } from "./core/updater.mjs";
-import { syncVencord, vencordVersion, vesktopUses } from "./core/vesktop.mjs";
+import { dataDirForExe, runningVesktops, syncVencord, vencordVersion, vesktopUses } from "./core/vesktop.mjs";
 
 const { values: args } = parseArgs({
     options: {
@@ -147,10 +147,39 @@ function notePluginVersion(v) {
             text: "Captions work, but VoiceCaptions' settings and history are now in Discord and need plugin 0.6 or newer. Click for the download.",
         }, () => openPath(releasesPage()));
     }
+    if (v !== "0.0.0") void checkStalePlugin(v);
     if (v === pluginVersion) return;
     pluginVersion = v;
     try { writeFileAtomic(PLUGIN_VERSION_FILE, v); } catch { /* not important */ }
     broadcast({ type: "update", update: updateState() });
+}
+
+/**
+ * Discord connected with an older plugin than this app has. Just after an update that's
+ * expected until Discord restarts, as long as Vesktop loads the app's copy. If the Vesktop in
+ * use loads another folder (set up by hand, or a portable or second Vesktop), the app's copy
+ * never gets used: say so, and fix it on a click. Once per plugin version.
+ */
+const toldStale = new Set();
+async function checkStalePlugin(v) {
+    if (!pluginDir || process.platform !== "win32" || toldStale.has(v) || compareVersions(v, VERSION) >= 0) return;
+    if (vencordVersion(pluginDir) !== VERSION) return;
+    toldStale.add(v);
+    await new Promise(r => setTimeout(r, 3000));
+    const running = runningVesktops();
+    const usesOurs = running.length ? running.every(exe => vesktopUses(pluginDir, dataDirForExe(exe))) : vesktopUses(pluginDir);
+    if (usesOurs) return;
+    log(`Discord is running plugin ${v}, not ${VERSION}: the Vesktop in use (${running.join(", ") || "unknown"}) loads Vencord from somewhere else`);
+    tray?.notify({
+        title: "Discord is using an old VoiceCaptions plugin",
+        text: `It's version ${v}; VoiceCaptions has ${VERSION}. Click to switch Discord to it (Discord restarts).`,
+    }, adoptVesktop);
+}
+
+/** Points the Vesktop in use (and any other) at the app's plugin, closing and restarting it. */
+function adoptVesktop() {
+    spawn(process.execPath, [join(APP_DIR, "setup.mjs"), "--root", dirname(pluginDir)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    log("Setting Vesktop up to load the plugin from VoiceCaptions");
 }
 
 const str = (v, max) => String(v ?? "").slice(0, max);
@@ -301,8 +330,7 @@ async function handlePluginRequest(request) {
             // closes Vesktop, points it at the app's plugin build and starts it again, so it
             // runs on its own (Vesktop, and this connection, go away while it works).
             if (!pluginDir || process.platform !== "win32") throw new Error("Only an installed VoiceCaptions can do this.");
-            spawn(process.execPath, [join(APP_DIR, "setup.mjs"), "--root", dirname(pluginDir)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-            log("Setting Vesktop up to load the plugin from VoiceCaptions");
+            adoptVesktop();
             return true;
         }
         case "mark-read": return recorder.markRead(Number(msg.t));

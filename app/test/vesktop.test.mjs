@@ -1,7 +1,7 @@
 // Setting Vesktop up for VoiceCaptions, against fake Vesktop folders and a fake release.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,5 +125,42 @@ test("setup.mjs sets Vesktop up and uninstalling undoes it", async () => {
     assert.equal(json(join(fresh, "settings", "settings.json")).plugins.VoiceCaptions.enabled, true);
     const u = run("--uninstall");
     assert.equal(u.status, 0, u.stdout + u.stderr);
+    assert.equal("vencordDir" in json(join(fresh, "state.json")), false);
+});
+
+test("a portable Vesktop in use (settings beside its exe) is set up too, and given back its own on uninstall", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const app = join(import.meta.dirname, "..");
+    // A portable Vesktop: no "Uninstall Vesktop.exe" beside it, so its settings are in Data\,
+    // where it still points at a hand-made folder with an old plugin.
+    const portable = join(tmp, "PortableVesktop");
+    const handMade = join(tmp, "my-old-vencord");
+    mkdirSync(join(portable, "Data"), { recursive: true });
+    mkdirSync(handMade, { recursive: true });
+    writeFileSync(join(portable, "Vesktop.exe"), "");
+    writeFileSync(join(portable, "Data", "state.json"), JSON.stringify({ vencordDir: handMade, firstLaunch: false }));
+    assert.equal(v.dataDirForExe(join(portable, "Vesktop.exe")), join(portable, "Data"));
+    // An installed one keeps the usual settings folder.
+    writeFileSync(join(portable, "Uninstall Vesktop.exe"), "");
+    assert.equal(v.dataDirForExe(join(portable, "Vesktop.exe")), vesktopData);
+    rmSync(join(portable, "Uninstall Vesktop.exe"));
+
+    const fresh = join(tmp, "vesktop-data-3");
+    mkdirSync(fresh, { recursive: true });
+    const root = join(tmp, "install-3");
+    mkdirSync(join(root, "versions"), { recursive: true });
+    const env = { ...process.env, VC_VESKTOP_DATA: fresh, VC_CAPTIONS_DATA: join(tmp, "data3"), VC_CAPTIONS_NO_LAUNCH: "1", VC_VESKTOP_RUNNING: join(portable, "Vesktop.exe") };
+    const run = (...a) => spawnSync(process.execPath, ["setup.mjs", "--root", root, ...a], { cwd: app, env, encoding: "utf8" });
+    const r = run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const state = json(join(portable, "Data", "state.json"));
+    assert.equal(state.vencordDir, join(root, "vencord"), "the Vesktop in use loads the app's plugin");
+    assert.equal(state.firstLaunch, false, "its other settings are kept");
+    assert.equal(json(join(portable, "Data", "settings", "settings.json")).plugins.VoiceCaptions.enabled, true);
+    assert.equal(json(join(fresh, "state.json")).vencordDir, join(root, "vencord"), "and the usual one too");
+
+    const u = run("--uninstall");
+    assert.equal(u.status, 0, u.stdout + u.stderr);
+    assert.equal(json(join(portable, "Data", "state.json")).vencordDir, handMade, "its own folder is put back");
     assert.equal("vencordDir" in json(join(fresh, "state.json")), false);
 });
