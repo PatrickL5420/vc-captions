@@ -21,7 +21,7 @@ import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readst
 import { channelOf, ChannelMessage, useDiscordMessage } from "./discordMessage";
 import { Icon } from "./icons";
 import { PLUGIN_VERSION } from "./version";
-import { Clip, clipIn, indexClips, play, stopPlayback, useLiveClips, usePlayback } from "./voice";
+import { Clip, clipIn, indexClips, Part, partsFor, play, PlayItem, stopPlayback, useLiveClips, usePlayback } from "./voice";
 import { jumpToLine, RecapBanner, RecapCard, RecapState, SelectionRecap, useRecap } from "./recap";
 
 // The same title bar button Vencord's own toolbox uses.
@@ -171,7 +171,7 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
 
-interface Line { key: string | number; t: number; userId: string; name: string; text: string; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; presence?: Presence; self?: boolean; }
+interface Line { key: string | number; t: number; userId: string; name: string; text: string; from?: number; to?: number; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; presence?: Presence; self?: boolean; }
 
 /** Discord's red "NEW" divider, with its notched pill. */
 function NewDivider() {
@@ -407,16 +407,50 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
     // Recorded voice: the clip each caption came from, for its play buttons.
     const playing = usePlayback();
     const clipIndex = useMemo(() => clips?.length ? indexClips(clips) : null, [clips]);
-    const clipOf = (l: Line): Clip | null => clipIndex && l.userId && !l.message && !l.presence && !l.event ? clipIn(clipIndex, l.userId, l.t) : null;
-    const playFrom = (i: number) => {
-        const seen = new Set<string>();
-        const list: Clip[] = [];
-        for (const l of lines.slice(i)) {
-            const c = clipOf(l);
-            if (c && !seen.has(c.file)) { seen.add(c.file); list.push(c); }
+    // Each caption's clip and its part of it (a clip can hold several lines: someone talking
+    // without a pause), and each clip's lines in order.
+    const { partOf, linesOf } = useMemo(() => {
+        const partOf = new Map<Line["key"], { clip: Clip; part: Part; }>();
+        const linesOf = new Map<string, { clip: Clip; lines: Line[]; }>();
+        if (!clipIndex) return { partOf, linesOf };
+        for (const l of lines) {
+            if (!l.userId || l.message || l.presence || l.event) continue;
+            const c = clipIn(clipIndex, l.userId, l.t);
+            if (!c) continue;
+            const k = `${c.session}/${c.file}`;
+            let g = linesOf.get(k);
+            if (!g) linesOf.set(k, g = { clip: c, lines: [] });
+            g.lines.push(l);
         }
-        list.sort((a, b) => a.start - b.start);
-        void play(list).catch(e => showToast({ text: `Couldn't play that: ${e instanceof Error ? e.message : e}`, variant: "critical" }));
+        for (const { clip, lines: ls } of linesOf.values())
+            for (const [key, part] of partsFor(clip, ls)) partOf.set(key, { clip, part });
+        return { partOf, linesOf };
+    }, [lines, clipIndex]);
+    const failed = (e: unknown) => showToast({ text: `Couldn't play that: ${e instanceof Error ? e.message : e}`, variant: "critical" });
+    const playLine = (l: Line) => {
+        const p = partOf.get(l.key);
+        if (p) void play([{ clip: p.clip, part: p.part, marks: [{ key: l.key, part: p.part }] }]).catch(failed);
+    };
+    // On from this line: the rest of its clip, then every later clip, the line being heard lit.
+    const playFrom = (i: number) => {
+        const items: PlayItem[] = [];
+        const seen = new Set<string>();
+        for (const l of lines.slice(i)) {
+            const p = partOf.get(l.key);
+            if (!p) continue;
+            const k = `${p.clip.session}/${p.clip.file}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            const group = linesOf.get(k)!.lines;
+            const rest = items.length ? group : group.slice(group.indexOf(l));
+            items.push({
+                clip: p.clip,
+                part: items.length ? undefined : { ...p.part, b: Infinity },
+                marks: rest.map(r => ({ key: r.key, part: partOf.get(r.key)!.part })),
+            });
+        }
+        items.sort((a, b) => a.clip.start - b.clip.start);
+        void play(items).catch(failed);
     };
     let prevDay = "";
     return (
@@ -453,17 +487,18 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                             focusRef={focused ? focusRef : undefined} />
                     );
                 }
-                const clip = clipOf(l);
+                const clip = partOf.get(l.key)?.clip ?? null;
+                const heard = !!clip && !!playing && (playing.key != null ? playing.key === l.key : playing.clip.file === clip.file);
                 return (
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
                         {divider && <NewDivider />}
-                        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus", clip && playing?.file === clip.file && "vc-captions-msg-playing"].filter(Boolean).join(" ")}>
+                        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus", heard && "vc-captions-msg-playing"].filter(Boolean).join(" ")}>
                             {clip && (
                                 <div className="vc-captions-msg-tools">
-                                    {playing?.file === clip.file
+                                    {heard
                                         ? <button type="button" className="vc-captions-icon-btn" title="Stop" aria-label="Stop playing" onClick={stopPlayback}><Icon name="stop" /></button>
-                                        : <button type="button" className="vc-captions-icon-btn" title="Play" aria-label="Play this" onClick={() => void play([clip]).catch(e => showToast({ text: `Couldn't play that: ${e instanceof Error ? e.message : e}`, variant: "critical" }))}><Icon name="play" /></button>}
+                                        : <button type="button" className="vc-captions-icon-btn" title="Play" aria-label="Play this" onClick={() => playLine(l)}><Icon name="play" /></button>}
                                     <button type="button" className="vc-captions-icon-btn" title="Play from here" aria-label="Play from here" onClick={() => playFrom(i)}><Icon name="playFrom" /></button>
                                 </div>
                             )}

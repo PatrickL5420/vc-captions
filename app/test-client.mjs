@@ -20,6 +20,8 @@ const { values: args, positionals: files } = parseArgs({
     options: {
         port: { type: "string", default: "7317" },
         fast: { type: "boolean", default: false },
+        // Also print where each finished line is in the speaker's audio, in samples.
+        positions: { type: "boolean", default: false },
         channel: { type: "string" },
         server: { type: "string" },
         hold: { type: "string", default: "0" },
@@ -70,7 +72,8 @@ socket.on("data", data => {
         const msg = JSON.parse(pending.slice(0, nl));
         pending = pending.slice(nl + 1);
         if (msg.type === "caption") {
-            console.log(`${msg.final ? "FINAL  " : "interim"} ${names.get(msg.userId) ?? msg.userId}: ${msg.text}`);
+            const where = args.positions && msg.final ? ` [${msg.from ?? "?"}-${msg.to ?? "?"}]` : "";
+            console.log(`${msg.final ? "FINAL  " : "interim"} ${names.get(msg.userId) ?? msg.userId}${where}: ${msg.text}`);
             if (msg.final && awaitingFinal.delete(msg.userId) && !awaitingFinal.size) allFinal();
         }
         else console.log(msg);

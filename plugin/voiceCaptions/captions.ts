@@ -70,6 +70,9 @@ export interface TranscriptLine {
     color: string | null;
     avatar: string | null;
     text: string;
+    /** A caption's place in the person's audio, in samples: to play just this line. */
+    from?: number;
+    to?: number;
 }
 
 export interface Who {
@@ -145,7 +148,7 @@ class CaptionStore {
         return s;
     }
 
-    caption(userId: string, who: Who, text: string, final: boolean) {
+    caption(userId: string, who: Who, text: string, final: boolean, where?: { from: number; to: number; }) {
         const s = this.speaker(userId, who);
         s.updated = Date.now();
         if (final) {
@@ -153,7 +156,7 @@ class CaptionStore {
             if (s.finals.length > MAX_FINALS) s.finals.shift();
             s.interim = "";
             s.stableInterim = "";
-            this.transcript.push({ id: ++this.lineId, t: s.updated, userId, ...who, text });
+            this.transcript.push({ id: ++this.lineId, t: s.updated, userId, ...who, text, ...where });
             if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
         } else {
             s.stableInterim = stablePrefix(s.interim, text);

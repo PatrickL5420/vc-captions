@@ -64,6 +64,7 @@ export function connect(_: IpcMainInvokeEvent, port: number, pluginVersion = "")
     s.setNoDelay(true);
     s.on("connect", () => {
         connected = true;
+        sentSamples.clear();
         lastError = "";
         // Say who we are; with the token, the app also answers requests.
         s.write(frame(FRAME_JSON, Buffer.from(JSON.stringify({ type: "hello", plugin: pluginVersion, token: readToken() }), "utf8")));
@@ -101,12 +102,19 @@ export function connect(_: IpcMainInvokeEvent, port: number, pluginVersion = "")
     return false;
 }
 
+/** Each person's audio sent on this connection, in samples (the app counts the same way). */
+const sentSamples = new Map<string, number>();
+
+/** Sends a person's audio. Returns where it starts in their audio on this connection (in
+ * samples), or null if it wasn't sent. */
 export function sendAudio(_: IpcMainInvokeEvent, userId: string, pcm: Uint8Array) {
-    if (!socket || !connected) return false;
+    if (!socket || !connected) return null;
     const id = Buffer.alloc(8);
     id.writeBigUInt64BE(BigInt(userId));
     socket.write(frame(FRAME_AUDIO, Buffer.concat([id, Buffer.from(pcm)])));
-    return true;
+    const at = sentSamples.get(userId) ?? 0;
+    sentSamples.set(userId, at + (pcm.byteLength >> 1));
+    return at;
 }
 
 export function sendControl(_: IpcMainInvokeEvent, message: Record<string, unknown>) {

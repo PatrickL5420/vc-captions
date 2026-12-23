@@ -166,9 +166,16 @@ export class CaptionService extends EventEmitter {
         return this.names.get(userId) ?? `User ${userId.slice(-4)}`;
     }
 
-    makeSession(userId) {
-        return this.engine.createSession(userId, ({ text, final }) => {
-            this.emit("caption", { userId, name: this.nameOf(userId), avatar: this.avatarOf(userId), text, final, at: Date.now() });
+    /**
+     * A speaker's speech engine stream. base: how much of their audio (in samples, counted
+     * since the plugin connected, as the plugin counts what it sends) came before it, so a
+     * finished line's place in the stream (from, to) becomes its place in their audio: the
+     * same count the plugin's recordings are placed by.
+     */
+    makeSession(userId, base = 0) {
+        return this.engine.createSession(userId, ({ text, final, from, to }) => {
+            const where = final && Number.isFinite(from) && Number.isFinite(to) && to >= from ? { from: base + from, to: base + to } : {};
+            this.emit("caption", { userId, name: this.nameOf(userId), avatar: this.avatarOf(userId), text, final, at: Date.now(), ...where });
         });
     }
 
@@ -177,7 +184,8 @@ export class CaptionService extends EventEmitter {
     }
 
     handlePlugin(socket) {
-        const plugin = { channel: null, sessions: new Map(), authed: false, version: null, id: ++this.pluginIds };
+        // received: each speaker's audio so far, in samples (the plugin counts what it sends the same way).
+        const plugin = { channel: null, sessions: new Map(), received: new Map(), authed: false, version: null, id: ++this.pluginIds };
         const send = msg => this.sendTo(socket, msg);
         // Plugins before 0.6 never say hello; remember that one connected.
         const oldPlugin = setTimeout(() => { if (!plugin.version) this.emit("plugin-version", "0.0.0"); }, 5000);
@@ -190,7 +198,7 @@ export class CaptionService extends EventEmitter {
         const session = userId => {
             let s = plugin.sessions.get(userId);
             if (!s) {
-                s = this.makeSession(userId);
+                s = this.makeSession(userId, plugin.received.get(userId) ?? 0);
                 plugin.sessions.set(userId, s);
             }
             return s;
@@ -202,17 +210,21 @@ export class CaptionService extends EventEmitter {
         };
 
         const onCaption = c => {
-            if (plugin.sessions.has(c.userId)) this.sendTo(socket, { type: "caption", userId: c.userId, text: c.text, final: c.final });
+            if (plugin.sessions.has(c.userId)) this.sendTo(socket, { type: "caption", userId: c.userId, text: c.text, final: c.final, ...(c.from != null ? { from: c.from, to: c.to } : {}) });
         };
         this.on("caption", onCaption);
 
         const parser = new FrameParser((type, payload) => {
             if (type === FRAME_AUDIO) {
-                if (!this.engine || payload.length < 10) return;
+                if (payload.length < 10) return;
                 const userId = payload.readBigUInt64BE(0).toString();
                 const pcm = payload.subarray(8);
+                // Counted whether or not captions are on, as the plugin counts what it sends.
+                if (!this.engine) { plugin.received.set(userId, (plugin.received.get(userId) ?? 0) + (pcm.length >> 1)); return; }
                 this.emit("level", { userId, name: this.nameOf(userId), avatar: this.avatarOf(userId), level: levelOf(pcm) });
-                session(userId).write(pcm);
+                const s = session(userId);
+                plugin.received.set(userId, (plugin.received.get(userId) ?? 0) + (pcm.length >> 1));
+                s.write(pcm);
             } else if (type === FRAME_JSON) {
                 let msg;
                 try { msg = JSON.parse(payload.toString("utf8")); } catch { return; }

@@ -35,6 +35,11 @@ export function createDeepgramEngine({ apiKey, model = "nova-3", language = "en"
         let lastSent = 0;
         let closed = false;
         let retryAt = 0;
+        // Samples written to this session, and how many had been when the current connection
+        // started: Deepgram's times count from each connection's start (it closes when the
+        // person is quiet for a while and opens again when they talk).
+        let written = 0;
+        let connectionStart = 0;
 
         const timer = setInterval(() => {
             if (!ws || !open) return;
@@ -49,6 +54,7 @@ export function createDeepgramEngine({ apiKey, model = "nova-3", language = "en"
 
         function connect() {
             open = false;
+            connectionStart = written;
             const socket = new WebSocket(url, { headers: { Authorization: `Token ${apiKey}` } });
             ws = socket;
             socket.on("open", () => {
@@ -64,7 +70,13 @@ export function createDeepgramEngine({ apiKey, model = "nova-3", language = "en"
                 try { msg = JSON.parse(data.toString()); } catch { return; }
                 if (msg.type !== "Results") return;
                 const text = msg.channel?.alternatives?.[0]?.transcript?.trim();
-                if (text) emit({ text, final: !!msg.is_final });
+                if (!text) return;
+                // Where a finished line is in this speaker's audio, in samples since the session began.
+                const at = Number(msg.start), len = Number(msg.duration);
+                const where = msg.is_final && Number.isFinite(at) && Number.isFinite(len)
+                    ? { from: connectionStart + Math.round(at * SAMPLE_RATE), to: connectionStart + Math.round((at + len) * SAMPLE_RATE) }
+                    : {};
+                emit({ text, final: !!msg.is_final, ...where });
             });
             socket.on("error", err => {
                 // Back off so a bad key or network outage doesn't reconnect every 100 ms.
@@ -98,9 +110,10 @@ export function createDeepgramEngine({ apiKey, model = "nova-3", language = "en"
                 if (closed) return;
                 lastAudio = Date.now();
                 if (!ws) {
-                    if (Date.now() < retryAt) return;
+                    if (Date.now() < retryAt) { written += pcm.length >> 1; return; }
                     connect();
                 }
+                written += pcm.length >> 1;
                 if (open) {
                     ws.send(pcm);
                     lastSent = lastAudio;

@@ -234,7 +234,10 @@ function clipFrom(m) {
     const packets = [];
     let off = 0;
     for (const n of sizes) { packets.push(data.subarray(off, off + n)); off += n; }
-    return { userId, start: Math.round(start), end: Math.round(end), data: oggOpus(packets, durations.map(d => Math.min(Math.max(d, 2500), 120_000))) };
+    // Where it starts in the speaker's audio, and how long it is, in samples (plugin 2.15+).
+    const fromSample = Number.isInteger(m.fromSample) && m.fromSample >= 0 ? m.fromSample : undefined;
+    const samples = Number.isInteger(m.samples) && m.samples > 0 && m.samples <= 16000 * 130 ? m.samples : undefined;
+    return { userId, start: Math.round(start), end: Math.round(end), fromSample, samples, data: oggOpus(packets, durations.map(d => Math.min(Math.max(d, 2500), 120_000))) };
 }
 
 /** Keeps recorded voice within the limits in settings (not the call in progress). */

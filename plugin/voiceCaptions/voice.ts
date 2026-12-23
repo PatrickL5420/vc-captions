@@ -14,6 +14,12 @@ const RATE = 16000;
 const BITRATE = 24000;
 /** A long monologue is cut into clips of at most this long. */
 const MAX_CLIP_MS = 110_000;
+/** A clip starts with this much from before the person spoke, and ends with this much quiet
+ * (the speech gate's lead-in and hangover). */
+const LEAD_IN_MS = 300;
+const TAIL_MS = 800;
+/** A line is played with this much either side, so its first and last words aren't clipped. */
+const PAD_S = 0.2;
 
 /** Where a clip is: its call (session id) and file, and whose and when it is. */
 export interface Clip {
@@ -22,6 +28,10 @@ export interface Clip {
     userId: string;
     start: number;
     end: number;
+    /** Where the clip is in the person's audio, in samples (as caption lines' from/to); and
+     * how long it is. Missing on clips recorded before 2.15. */
+    fromSample?: number;
+    samples?: number;
 }
 
 export const canRecord = () => typeof AudioEncoder !== "undefined" && typeof AudioData !== "undefined";
@@ -32,9 +42,11 @@ class Take {
     private packets: Uint8Array[] = [];
     private durations: number[] = [];
     private time = 0; // µs of audio fed so far
+    samples = 0;
     readonly start: number;
 
-    constructor(readonly userId: string, leadInMs: number) {
+    /** fromSample: where its first audio is in the person's audio (from the app connection). */
+    constructor(readonly userId: string, leadInMs: number, readonly fromSample: Promise<number | null>) {
         this.start = Date.now() - leadInMs;
         this.encoder = new AudioEncoder({
             output: chunk => {
@@ -54,6 +66,7 @@ class Take {
         if (this.encoder.state !== "configured") return;
         this.encoder.encode(new AudioData({ format: "s16", sampleRate: RATE, numberOfChannels: 1, numberOfFrames: pcm.length, timestamp: this.time, data: new Int16Array(pcm) }));
         this.time += pcm.length / RATE * 1e6;
+        this.samples += pcm.length;
     }
 
     /** The finished clip's packets, or null if nothing came out. */
@@ -88,6 +101,7 @@ function base64(bytes: Uint8Array) {
 async function send(take: Take) {
     const out = await take.finish();
     if (!out) return;
+    const fromSample = await take.fromSample.catch(() => null);
     try {
         const kept = await ask<Clip | null>("add-clip", {
             userId: take.userId,
@@ -96,16 +110,17 @@ async function send(take: Take) {
             data: base64(out.data),
             sizes: out.sizes,
             durations: out.durations,
+            ...(fromSample != null ? { fromSample, samples: take.samples } : {}),
         });
         if (kept) { clips = [...clips, kept]; changed(); }
     } catch { /* the app is gone, or recording is off there */ }
 }
 
 /** Audio from a tap (100 ms of 16 kHz speech). leadInMs: how much came from before speech. */
-export function recordAudio(key: string, userId: string, pcm: Int16Array) {
+export function recordAudio(key: string, userId: string, pcm: Int16Array, at: Promise<number | null>) {
     let take = takes.get(key);
     if (!take) {
-        take = new Take(userId, 300);
+        take = new Take(userId, LEAD_IN_MS, at);
         takes.set(key, take);
     }
     take.push(pcm);
@@ -171,50 +186,123 @@ export function clipIn(index: ClipIndex, userId: string, t: number) {
 /** The same, from a plain list (builds the index each time: for one-off lookups). */
 export const clipFor = (list: Clip[], userId: string, t: number) => clipIn(indexClips(list), userId, t);
 
-/* Playback: one clip, or several in turn ("play from here"). Decoded in memory, so Discord's
+/* Which part of a clip is a caption line. Exact where both have positions (lines and clips
+   from 2.15: the speech engine says where in the person's audio each line is). For older
+   recordings, a clip is shared between its lines by how many words each has: people speak at a
+   fairly steady pace, so it lands close. */
+
+/** Seconds into the clip (b may be Infinity: to the end). Shares are fractions of the speech
+ * (the clip without its lead-in and quiet tail), worked out once the clip's length is known. */
+export interface Part { kind: "exact" | "share"; a: number; b: number; }
+export interface PartLine { key: string | number; text: string; from?: number; to?: number; }
+
+const words = (text: string) => Math.max(1, text.trim().split(/\s+/).length);
+
+/** Each of a clip's lines (in order) and its part of the clip. */
+export function partsFor(clip: Clip, lines: PartLine[]): Map<PartLine["key"], Part> {
+    const out = new Map<PartLine["key"], Part>();
+    const base = clip.fromSample, len = clip.samples;
+    const exact = base != null && len != null && lines.every(l => l.from != null && l.to != null && l.to > base && l.from < base + len);
+    if (exact) {
+        for (const l of lines) out.set(l.key, { kind: "exact", a: Math.max(0, (l.from! - base!) / RATE - PAD_S), b: Math.min(len! / RATE, (l.to! - base!) / RATE + PAD_S) });
+        return out;
+    }
+    const total = lines.reduce((n, l) => n + words(l.text), 0);
+    let done = 0;
+    for (const l of lines) {
+        const w = words(l.text);
+        out.set(l.key, { kind: "share", a: done / total, b: (done + w) / total });
+        done += w;
+    }
+    return out;
+}
+
+/** A part in seconds, for a clip `duration` s long. */
+export function resolvePart(p: Part, duration: number): [number, number] {
+    if (p.kind === "exact") return [Math.min(p.a, duration), Math.min(p.b, duration)];
+    let s = LEAD_IN_MS / 1000, e = duration - TAIL_MS / 1000;
+    if (e - s < 0.5) { s = 0; e = duration; }
+    const span = e - s;
+    const a = p.a <= 0 ? 0 : Math.max(0, s + p.a * span - PAD_S);
+    const b = !Number.isFinite(p.b) || p.b >= 1 ? duration : Math.min(duration, s + p.b * span + PAD_S);
+    return [a, b];
+}
+
+/* Playback: a line, or on from a line ("play from here"). Decoded in memory, so Discord's
    rules on where media can load from don't apply. */
 
-let ctx: AudioContext | null = null;
-let playing: { source: AudioBufferSourceNode; clip: Clip; } | null = null;
-let queue: Clip[] = [];
-let playId = 0;
+/** Something to play: a clip, or part of one; marks say which line is where, so the line being
+ * heard is the one highlighted. */
+export interface PlayItem { clip: Clip; part?: Part; marks?: { key: PartLine["key"]; part: Part; }[]; }
+export interface Playing { clip: Clip; key: PartLine["key"] | null; }
 
-/** The clip playing now, or null. */
-export const nowPlaying = () => playing?.clip ?? null;
+let ctx: AudioContext | null = null;
+let playing: (Playing & { source: AudioBufferSourceNode; }) | null = null;
+let playId = 0;
+let ticker: ReturnType<typeof setInterval> | null = null;
+const decoded = new Map<string, AudioBuffer>(); // the last few clips played, by file
+
+/** What's playing now, or null. */
+export const nowPlaying = (): Playing | null => playing && { clip: playing.clip, key: playing.key };
 
 export function stopPlayback() {
     playId++;
-    queue = [];
+    if (ticker) { clearInterval(ticker); ticker = null; }
     try { playing?.source.stop(); } catch { /* ended */ }
     playing = null;
     changed();
 }
 
-/** Plays clips one after another. Rejects with a message if a clip can't be played. */
-export async function play(list: Clip[]) {
+async function decode(clip: Clip) {
+    const key = `${clip.session}/${clip.file}`;
+    const had = decoded.get(key);
+    if (had) return had;
+    const { data } = await ask<{ data: string; }>("read-clip", { id: clip.session, file: clip.file });
+    const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+    const buffer = await ctx!.decodeAudioData(bytes.buffer);
+    decoded.set(key, buffer);
+    if (decoded.size > 6) decoded.delete(decoded.keys().next().value!);
+    return buffer;
+}
+
+/** Plays items one after another. Rejects with a message if a clip can't be played. */
+export async function play(items: PlayItem[]) {
     stopPlayback();
     const id = playId;
-    queue = [...list];
     ctx ??= new AudioContext();
     if (ctx.state === "suspended") await ctx.resume();
-    while (queue.length && id === playId) {
-        const clip = queue.shift()!;
-        const { data } = await ask<{ data: string; }>("read-clip", { id: clip.session, file: clip.file });
+    for (const item of items) {
         if (id !== playId) return;
-        const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
-        const buffer = await ctx.decodeAudioData(bytes.buffer);
+        const buffer = await decode(item.clip);
         if (id !== playId) return;
+        const [a, b] = item.part ? resolvePart(item.part, buffer.duration) : [0, buffer.duration];
+        if (b - a < 0.05) continue;
+        const marks = (item.marks ?? []).map(m => ({ key: m.key, at: resolvePart(m.part, buffer.duration)[0] }));
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(ctx.destination);
-        playing = { source, clip };
+        const keyAt = (t: number) => {
+            let k: PartLine["key"] | null = marks[0]?.key ?? null;
+            for (const m of marks) if (m.at <= t + 0.05) k = m.key;
+            return k;
+        };
+        playing = { source, clip: item.clip, key: keyAt(a) };
         changed();
-        await new Promise<void>(done => { source.onended = () => done(); source.start(); });
+        const t0 = ctx.currentTime - a;
+        if (marks.length > 1) {
+            ticker = setInterval(() => {
+                if (!playing || playing.source !== source) return;
+                const k = keyAt(ctx!.currentTime - t0);
+                if (k !== playing.key) { playing.key = k; changed(); }
+            }, 100);
+        }
+        await new Promise<void>(done => { source.onended = () => done(); source.start(0, a, b - a); });
+        if (ticker) { clearInterval(ticker); ticker = null; }
     }
     if (id === playId) { playing = null; changed(); }
 }
 
-/** Re-renders when playback starts or stops. */
+/** Re-renders when playback starts, stops or moves on to the next line. */
 export function usePlayback() {
     useLiveClips();
     return nowPlaying();

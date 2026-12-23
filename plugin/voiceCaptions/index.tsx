@@ -310,9 +310,10 @@ function startTap(key: string, userId: string, stream: MediaStream, track: Media
                 namesSent.set(userId, sent);
                 void Native.sendControl({ type: "name", userId, name: w.name, avatar: w.avatar });
             }
-            void Native.sendAudio(userId, new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
-            // Recording voice (opt-in): the same audio, kept as a clip per utterance.
-            if (recordingVoice()) recordAudio(key, userId, pcm);
+            const at: Promise<number | null> = Native.sendAudio(userId, new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+            // Recording voice (opt-in): the same audio, kept as a clip per utterance (placed
+            // in the person's audio by where its first part went, as caption lines are).
+            if (recordingVoice()) recordAudio(key, userId, pcm, at);
         },
         onUtteranceEnd: () => {
             endUtterance(key);
@@ -447,6 +448,9 @@ interface AppMessage {
     text?: string;
     final?: boolean;
     message?: string;
+    /** A finished caption's place in the person's audio, in samples. */
+    from?: number;
+    to?: number;
 }
 
 async function drain() {
@@ -480,7 +484,7 @@ async function drain() {
                 showToast({ text: `VoiceCaptions: ${raw.error || "captions couldn't start"}`, variant: "critical" });
             }
         } else if (raw.type === "caption" && raw.userId && raw.text) {
-            captions.caption(raw.userId, who(raw.userId), raw.text, !!raw.final);
+            captions.caption(raw.userId, who(raw.userId), raw.text, !!raw.final, typeof raw.from === "number" && typeof raw.to === "number" ? { from: raw.from, to: raw.to } : undefined);
         } else if (raw.type === "error") {
             logger.error("VoiceCaptions app:", raw.message);
         } else if (raw.type === "hello" || raw.type === "app") {

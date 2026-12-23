@@ -203,3 +203,20 @@ test("recorded clips are kept only with recording on, in a call, while captions 
     assert.equal(s.rec.store.readClips(s.sessions[0]).length, 2);
     s.rec.close();
 });
+
+test("caption lines and clips keep where they are in the speaker's audio", () => {
+    const s = setup({ recordAudio: () => true });
+    s.call("100");
+    s.captions(true);
+    s.service.emit("caption", { final: true, userId: "1", name: "Mira", text: "first", at: s.at(), from: 0, to: 24000 });
+    s.service.emit("caption", { final: true, userId: "1", name: "Mira", text: "second", at: s.at(), from: 24000, to: 40000 });
+    s.service.emit("caption", { final: true, userId: "1", name: "Mira", text: "no position", at: s.at() });
+    s.rec.addClip({ userId: "1", start: s.at(), end: s.at(), data: Buffer.from("ogg"), fromSample: 0, samples: 40000 });
+    const id = s.sessions[0];
+    const said = s.lines(id).filter(l => l.text);
+    assert.deepEqual(said.map(l => [l.text, l.from, l.to]), [["first", 0, 24000], ["second", 24000, 40000], ["no position", undefined, undefined]]);
+    const [clip] = s.rec.store.readClips(id);
+    assert.equal(clip.fromSample, 0);
+    assert.equal(clip.samples, 40000);
+    s.rec.close();
+});

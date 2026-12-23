@@ -32,8 +32,8 @@ function startCli(args, env = {}) {
     return { proc, ready, logs: () => stderr };
 }
 
-async function client(port, files) {
-    const { stdout } = await run(process.execPath, ["test-client.mjs", ...files, "--port", String(port), "--fast"], { cwd: root, timeout: 120_000 });
+async function client(port, files, extra = []) {
+    const { stdout } = await run(process.execPath, ["test-client.mjs", ...files, "--port", String(port), "--fast", ...extra], { cwd: root, timeout: 120_000 });
     return stdout.split("\n").filter(l => l.startsWith("FINAL"));
 }
 
@@ -44,6 +44,24 @@ test("sherpa: two simultaneous speakers are transcribed and labeled", { skip: !e
         const finals = (await client(7391, [join(wavs, "0.wav"), join(wavs, "1.wav")])).join("\n").toLowerCase();
         assert.match(finals, /speaker 1: after early nightfall the yellow lamps/);
         assert.match(finals, /speaker 2: god as a direct consequence of the sin/);
+    } finally {
+        cli.proc.kill();
+    }
+});
+
+test("sherpa: a finished line says where it is in the speaker's audio", { skip: !existsSync(modelDir) && "model not downloaded (run ./download-model.sh)" }, async () => {
+    const { readFileSync } = await import("node:fs");
+    const samples = (readFileSync(join(wavs, "0.wav")).length - 44) / 2;
+    const cli = startCli(["--engine", "sherpa", "--port", "7395"]);
+    try {
+        await cli.ready;
+        const finals = await client(7395, [join(wavs, "0.wav")], ["--positions"]);
+        const m = /\[(\d+)-(\d+)\]/.exec(finals[0] ?? "");
+        assert.ok(m, finals.join("\n"));
+        const [from, to] = [Number(m[1]), Number(m[2])];
+        // One sentence, the whole file: from its start to (about) its end.
+        assert.equal(from, 0);
+        assert.ok(to > samples * 0.6 && to <= samples, `to ${to} of ${samples}`);
     } finally {
         cli.proc.kill();
     }
@@ -104,7 +122,7 @@ test("deepgram: audio, interim and final results flow through a mock server", as
             if (!isBinary) {
                 if (JSON.parse(data).type === "Finalize") {
                     finalized = true;
-                    ws.send(JSON.stringify({ type: "Results", is_final: true, channel: { alternatives: [{ transcript: "hello from mock" }] } }));
+                    ws.send(JSON.stringify({ type: "Results", is_final: true, start: 0.5, duration: 1.25, channel: { alternatives: [{ transcript: "hello from mock" }] } }));
                 }
                 return;
             }
@@ -118,10 +136,11 @@ test("deepgram: audio, interim and final results flow through a mock server", as
     const cli = startCli(["--engine", "deepgram", "--port", "7393"], { DEEPGRAM_API_KEY: "test-key", DEEPGRAM_URL: "ws://127.0.0.1:7392" });
     try {
         await cli.ready;
-        const finals = await client(7393, [wav]);
+        const finals = await client(7393, [wav], ["--positions"]);
         assert.ok(finalized, "app should send Finalize at utterance end");
         assert.ok(bytes > 16000, `expected audio at the mock, got ${bytes} bytes`);
-        assert.deepEqual(finals, ["FINAL   Speaker 1: hello from mock"]);
+        // Deepgram's start and duration (0.5 s, 1.25 s) become the line's place in the audio.
+        assert.deepEqual(finals, ["FINAL   Speaker 1 [8000-28000]: hello from mock"]);
     } finally {
         cli.proc.kill();
         wss.close();

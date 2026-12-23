@@ -112,9 +112,11 @@ export class SessionStore {
      * or (with presence, one of PRESENCE_TEXT's keys) someone joining, leaving, muting,
      * streaming... in the call (self: you).
      */
-    addLine(session, { at, userId, name, text, avatar, message, presence, self }) {
+    addLine(session, { at, userId, name, text, avatar, message, presence, self, from, to }) {
         const { dir, meta } = session;
         const line = { t: at, userId, name, text };
+        // Where a caption is in the speaker's audio (samples), to play just this line of a recording.
+        if (Number.isFinite(from) && Number.isFinite(to)) { line.from = from; line.to = to; }
         if (message) line.message = message;
         const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         if (presence) {
@@ -205,12 +207,14 @@ export class SessionStore {
      */
 
     /** Saves a clip (an .ogg file's bytes) with a session. Returns its entry. */
-    addClip(session, { userId, start, end, data }) {
+    addClip(session, { userId, start, end, data, fromSample, samples }) {
         const dir = join(session.dir, "audio");
         mkdirSync(dir, { recursive: true });
         const file = `${start}-${userId}.ogg`;
         writeFileSync(join(dir, file), data);
         const entry = { userId, start, end, file };
+        // Where the clip is in the speaker's audio (samples), matching caption lines' from/to.
+        if (Number.isInteger(fromSample) && Number.isInteger(samples)) { entry.fromSample = fromSample; entry.samples = samples; }
         appendFileSync(join(session.dir, "clips.jsonl"), JSON.stringify(entry) + "\n");
         session.meta.audio = true;
         session.dirty = true;

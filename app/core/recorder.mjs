@@ -186,12 +186,12 @@ export class Recorder extends EventEmitter {
      * call while captions record. One that finishes just after captions stop still belongs to
      * the call. Returns { session, userId, start, end, file }, or null if it wasn't kept.
      */
-    addClip({ userId, start, end, data }) {
+    addClip({ userId, start, end, data, fromSample, samples }) {
         if (!this.enabled() || !this.recordAudio() || !this.call || !(this.captionsOn || this.active)) return null;
         let out = null;
         this.write(() => {
             const session = this.active ?? this.ensureSession(start);
-            out = { session: session.meta.id, ...this.store.addClip(session, { userId, start, end, data }) };
+            out = { session: session.meta.id, ...this.store.addClip(session, { userId, start, end, data, fromSample, samples }) };
         });
         return out;
     }

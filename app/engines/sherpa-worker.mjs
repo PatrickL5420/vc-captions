@@ -80,6 +80,10 @@ const MAX_KEPT = SAMPLE_RATE * 60; // a longer sentence keeps the streaming text
 
 function emit(id, text, final, s) {
     const msg = { type: "result", id, text: final ? punctuate(text) : text, final };
+    // Where a finished line is in this speaker's audio, in samples since the stream opened:
+    // from the end of the line before to now. (The silence padding added to flush the last
+    // words isn't counted: it isn't in the recording.)
+    if (final) { msg.from = s.lineStart; msg.to = s.fed; }
     if (final && keepAudio && s.kept > 0 && s.kept <= MAX_KEPT) {
         const audio = new Float32Array(s.kept);
         let off = 0;
@@ -93,6 +97,7 @@ function emit(id, text, final, s) {
 
 function resetSentence(s) {
     recognizer.reset(s.stream);
+    s.lineStart = s.fed;
     s.lastText = "";
     s.chunks = [];
     s.kept = 0;
@@ -114,7 +119,7 @@ function handle(msg) {
     const s = streams.get(msg.id);
     switch (msg.op) {
         case "open":
-            if (!s) streams.set(msg.id, { stream: recognizer.createStream(), lastText: "", chunks: [], kept: 0 });
+            if (!s) streams.set(msg.id, { stream: recognizer.createStream(), lastText: "", chunks: [], kept: 0, fed: 0, lineStart: 0 });
             break;
         case "audio": {
             if (!s) break;
@@ -122,6 +127,7 @@ function handle(msg) {
             const samples = new Float32Array(view.length);
             for (let i = 0; i < view.length; i++) samples[i] = view[i] / 32768;
             if (keepAudio && s.kept <= MAX_KEPT) { s.chunks.push(samples); s.kept += samples.length; }
+            s.fed += samples.length;
             s.stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
             decode(msg.id, s);
             break;

@@ -86,6 +86,9 @@ export interface SessionLine {
     /** Someone joined, left, muted, started streaming...; self: you did. */
     presence?: import("./captions").Presence;
     self?: boolean;
+    /** A caption's place in the person's audio, in samples (2.15+). */
+    from?: number;
+    to?: number;
 }
 export interface SearchHit extends SessionLine { session: string; title: string; start: number; }
 

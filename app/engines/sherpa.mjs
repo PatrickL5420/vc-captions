@@ -25,7 +25,7 @@ export function createSherpaEngine({ modelDir, threads = 2, provider = "cpu", pu
         const p = pending.get(seq);
         if (!p) return;
         pending.delete(seq);
-        emitters.get(p.id)?.({ text: text || p.text, final: true });
+        emitters.get(p.id)?.({ text: text || p.text, final: true, from: p.from, to: p.to });
     }
 
     function flushPending() {
@@ -77,10 +77,10 @@ export function createSherpaEngine({ modelDir, threads = 2, provider = "cpu", pu
             // Keep the streaming text up while Parakeet works on the sentence.
             emit({ text: msg.text, final: false });
             const seq = nextSeq++;
-            pending.set(seq, { id: msg.id, text: msg.text });
+            pending.set(seq, { id: msg.id, text: msg.text, from: msg.from, to: msg.to });
             refiner.worker.postMessage({ seq, audio: msg.audio }, [msg.audio]);
         } else {
-            emit({ text: msg.text, final: msg.final });
+            emit({ text: msg.text, final: msg.final, from: msg.from, to: msg.to });
         }
     }
 
