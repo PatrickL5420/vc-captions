@@ -53,7 +53,17 @@ function changed() {
 
 const counts = (l: TranscriptLine) => !l.event && !l.presence && l.userId !== config?.myId();
 export const isUnread = (l: TranscriptLine) => counts(l) && !readIds.has(l.id);
-export const unreadLines = () => captions.transcript.filter(isUnread);
+/*
+ * The unread lines, worked out again only when the transcript or what's been read changes
+ * (a long call has thousands of lines, and this is asked for on every redraw and tick).
+ */
+let readGen = 0;
+let unreadCache: { key: string; lines: TranscriptLine[]; } = { key: "", lines: [] };
+export function unreadLines() {
+    const key = `${captions.transcriptVersion}:${readGen}`;
+    if (unreadCache.key !== key) unreadCache = { key, lines: captions.transcript.filter(isUnread) };
+    return unreadCache.lines;
+}
 export const getDivider = () => dividerId;
 
 export function attending() {
@@ -90,6 +100,7 @@ export function setRowVisible(id: number, on: boolean) {
 
 export function markAllRead() {
     for (const l of captions.transcript) if (counts(l)) readIds.add(l.id);
+    readGen++;
     dividerId = null;
     dividerPinned = false;
     changed();
@@ -98,6 +109,7 @@ export function markAllRead() {
 /** Called when the transcript starts over (a new call). */
 export function resetRead() {
     readIds.clear();
+    readGen++;
     visible.clear();
     dividerId = null;
     dividerPinned = false;
@@ -113,6 +125,7 @@ function tick() {
         if (since === Infinity) { visible.set(id, now); continue; }
         if (now - since >= DWELL_MS && !readIds.has(id)) {
             readIds.add(id);
+            readGen++;
             marked = true;
         }
     }
@@ -180,7 +193,8 @@ export function startReadTracking() {
     window.addEventListener("blur", onFocusChange);
     document.addEventListener("visibilitychange", onFocusChange);
     tickTimer = setInterval(tick, 250);
-    unsubscribe = captions.subscribe(onTranscript);
+    // Finished lines only: not every word being recognised or every speaking ring.
+    unsubscribe = captions.subscribeTranscript(onTranscript);
 }
 
 export function stopReadTracking() {

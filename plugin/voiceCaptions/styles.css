@@ -1439,3 +1439,10 @@ button.vc-captions-recap-point:hover {
     overflow-wrap: anywhere;
     user-select: text;
 }
+
+/* "Show earlier lines" at the top of a long call's Live tab. */
+.vc-captions-earlier {
+    display: flex;
+    justify-content: center;
+    padding: 0.5rem 0;
+}

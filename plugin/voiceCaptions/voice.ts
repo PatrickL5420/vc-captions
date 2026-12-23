@@ -72,7 +72,9 @@ class Take {
 }
 
 const takes = new Map<string, Take>(); // tap key -> utterance being recorded
-const clips: Clip[] = []; // this Discord session's clips, for the Live tab
+// This Discord session's clips, for the Live tab. Replaced (not changed) when one is added,
+// so what's worked out from it is only worked out again then.
+let clips: Clip[] = [];
 const listeners = new Set<() => void>();
 let version = 0;
 const changed = () => { version++; listeners.forEach(l => l()); };
@@ -95,7 +97,7 @@ async function send(take: Take) {
             sizes: out.sizes,
             durations: out.durations,
         });
-        if (kept) { clips.push(kept); changed(); }
+        if (kept) { clips = [...clips, kept]; changed(); }
     } catch { /* the app is gone, or recording is off there */ }
 }
 
@@ -136,18 +138,38 @@ export function useLiveClips() {
     return clips;
 }
 
-/**
- * The clip a caption line came from: the same person's, starting before the line and ending
- * not long before it (a caption is finished a moment after the person stops).
- */
-export function clipFor(list: Clip[], userId: string, t: number) {
-    let best: Clip | null = null;
+/** Clips by person, each list by start time: built once per set of clips, for clipIn. */
+export type ClipIndex = Map<string, Clip[]>;
+export function indexClips(list: Clip[]): ClipIndex {
+    const index: ClipIndex = new Map();
     for (const c of list) {
-        if (c.userId !== userId || c.start > t || t > c.end + 15_000) continue;
-        if (!best || c.start > best.start) best = c;
+        let mine = index.get(c.userId);
+        if (!mine) index.set(c.userId, mine = []);
+        mine.push(c);
     }
-    return best;
+    for (const mine of index.values()) mine.sort((a, b) => a.start - b.start);
+    return index;
 }
+
+/**
+ * The clip a caption line came from: the same person's latest clip starting before the line,
+ * if it ended not long before it (a caption is finished a moment after the person stops).
+ * A binary search, so long calls with thousands of clips stay quick.
+ */
+export function clipIn(index: ClipIndex, userId: string, t: number) {
+    const mine = index.get(userId);
+    if (!mine?.length) return null;
+    let lo = 0, hi = mine.length - 1, found = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (mine[mid].start <= t) { found = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    const c = found >= 0 ? mine[found] : null;
+    return c && t <= c.end + 15_000 ? c : null;
+}
+
+/** The same, from a plain list (builds the index each time: for one-off lookups). */
+export const clipFor = (list: Clip[], userId: string, t: number) => clipIn(indexClips(list), userId, t);
 
 /* Playback: one clip, or several in turn ("play from here"). Decoded in memory, so Discord's
    rules on where media can load from don't apply. */

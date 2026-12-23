@@ -16,11 +16,11 @@ import type { ReactNode } from "react";
 
 import { ask, openFolder, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
 import { SetupCard } from "./appui";
-import { ChatMessage, Presence, presenceText, useCaptions } from "./captions";
+import { ChatMessage, Presence, presenceText, useCaptions, useTranscript } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
 import { Icon } from "./icons";
 import { PLUGIN_VERSION } from "./version";
-import { Clip, clipFor, play, stopPlayback, useLiveClips, usePlayback } from "./voice";
+import { Clip, clipIn, indexClips, play, stopPlayback, useLiveClips, usePlayback } from "./voice";
 import { jumpToLine, RecapBanner, RecapCard, RecapState, SelectionRecap, useRecap } from "./recap";
 
 // The same title bar button Vencord's own toolbox uses.
@@ -345,7 +345,8 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
     const marked = query || mark;
     // Recorded voice: the clip each caption came from, for its play buttons.
     const playing = usePlayback();
-    const clipOf = (l: Line): Clip | null => clips?.length && l.userId && !l.message && !l.presence && !l.event ? clipFor(clips, l.userId, l.t) : null;
+    const clipIndex = useMemo(() => clips?.length ? indexClips(clips) : null, [clips]);
+    const clipOf = (l: Line): Clip | null => clipIndex && l.userId && !l.message && !l.presence && !l.event ? clipIn(clipIndex, l.userId, l.t) : null;
     const playFrom = (i: number) => {
         const seen = new Set<string>();
         const list: Clip[] = [];
@@ -440,7 +441,12 @@ function useStickyScroll(dep: unknown) {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     };
-    return { ref, onScroll };
+    /** Something below the lines grew (words being recognised): stay at the bottom. */
+    const keep = () => {
+        const el = ref.current;
+        if (el && stick.current) el.scrollTop = el.scrollHeight;
+    };
+    return { ref, onScroll, keep };
 }
 
 /** Tells the read state which Live rows are on screen. */
@@ -474,20 +480,68 @@ function useRowVisibility(scroller: { current: HTMLDivElement | null; }) {
     });
 }
 
-function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(lines: Line[] | null): void; }) {
+/** How many of a long call's lines the Live tab draws at first, and adds each time you go further up. */
+const LIVE_WINDOW = 300;
+
+/** Words still being recognised, under the lines: the only part that redraws for each of them. */
+function LiveSpeaking({ empty, onGrow }: { empty: boolean; onGrow(): void; }) {
     const store = useCaptions();
+    const live = [...store.speakers.values()].filter(s => s.interim);
+    useLayoutEffect(onGrow);
+    if (empty && !live.length) return <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>;
+    return (
+        <>
+            {live.map(s => (
+                <div key={`live-${s.userId}`} className="vc-captions-msg vc-captions-msg-head vc-captions-msg-live">
+                    <Avatar name={s.name} avatar={s.avatar} />
+                    <div className="vc-captions-msg-body">
+                        <div className="vc-captions-msg-meta">
+                            <span className="vc-captions-msg-name" style={{ color: s.color ?? undefined }}>{s.name}</span>
+                            <span className="vc-captions-typing">speaking…</span>
+                        </div>
+                        <div className="vc-captions-msg-text vc-captions-interim">{s.interim}</div>
+                    </div>
+                </div>
+            ))}
+        </>
+    );
+}
+
+function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(lines: Line[] | null): void; }) {
+    // Redraws for finished lines only; words still being recognised are LiveSpeaking's.
+    const store = useTranscript();
     const read = useReadState();
     const [query, setQuery] = useState("");
     const q = query.trim().toLowerCase();
     const all = store.transcript;
     const shown: Line[] = useMemo(
         () => all.filter(l => !q || l.text.toLowerCase().includes(q) || l.name.toLowerCase().includes(q)).map(l => ({ ...l, key: l.id })),
-        [all.length, all[all.length - 1], q]
+        [store.transcriptVersion, q]
     );
-    const live = [...store.speakers.values()].filter(s => s.interim);
     const liveClips = useLiveClips();
     // Keeps showing the newest lines; the divider and bar show what's new.
-    const scroll = useStickyScroll(store.version);
+    const scroll = useStickyScroll(store.transcriptVersion);
+    // A long call: only the newest lines are drawn, plus more as you go up (and always from a
+    // little before the NEW divider). Searching looks through all of them.
+    const [limit, setLimit] = useState(LIVE_WINDOW);
+    const dividerAt = !q && read.divider != null ? shown.findIndex(l => l.key === read.divider) : -1;
+    let from = Math.max(0, shown.length - limit);
+    if (dividerAt >= 0 && dividerAt < from) from = Math.max(0, dividerAt - 20);
+    const drawn = from ? shown.slice(from) : shown;
+    const keepPlace = useRef<number | null>(null);
+    const showEarlier = () => {
+        const el = scroll.ref.current;
+        if (!from || keepPlace.current != null) return;
+        if (el) keepPlace.current = el.scrollHeight - el.scrollTop;
+        setLimit(n => n + LIVE_WINDOW);
+    };
+    // The earlier lines go in above: keep what you were looking at where it was.
+    useLayoutEffect(() => {
+        const el = scroll.ref.current;
+        if (el && keepPlace.current != null) el.scrollTop = el.scrollHeight - keepPlace.current;
+        keepPlace.current = null;
+    }, [limit]);
+    useEffect(() => setLimit(LIVE_WINDOW), [q]);
     useRowVisibility(scroll.ref);
     useEffect(() => setCopy(shown.length ? shown.filter(l => !l.event) : null), [shown]);
     const jump = () => scroll.ref.current?.querySelector(".vc-captions-first-new")?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -516,24 +570,17 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                     <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
                 </div>
             )}
-            <SelectionRecap scroller={scroll.ref} lines={shown} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
-            <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={scroll.onScroll}>
+            <SelectionRecap scroller={scroll.ref} lines={drawn} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
+            <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={e => { scroll.onScroll(e); if (e.currentTarget.scrollTop < 80) showEarlier(); }}>
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
-                {!all.length && !live.length && <div className="vc-captions-panel-empty">Captions from this call will show up here.</div>}
-                {!!all.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{query.trim()}”.</div>}
-                <Messages lines={shown} query={q} dividerKey={q ? null : read.divider} clips={liveClips} />
-                {!q && live.map(s => (
-                    <div key={`live-${s.userId}`} className="vc-captions-msg vc-captions-msg-head vc-captions-msg-live">
-                        <Avatar name={s.name} avatar={s.avatar} />
-                        <div className="vc-captions-msg-body">
-                            <div className="vc-captions-msg-meta">
-                                <span className="vc-captions-msg-name" style={{ color: s.color ?? undefined }}>{s.name}</span>
-                                <span className="vc-captions-typing">speaking…</span>
-                            </div>
-                            <div className="vc-captions-msg-text vc-captions-interim">{s.interim}</div>
-                        </div>
+                {from > 0 && (
+                    <div className="vc-captions-earlier">
+                        <button type="button" className="vc-captions-btn small" onClick={showEarlier}>Show earlier lines ({from.toLocaleString()} more)</button>
                     </div>
-                ))}
+                )}
+                {!!all.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{query.trim()}”.</div>}
+                <Messages lines={drawn} query={q} dividerKey={q ? null : read.divider} clips={liveClips} />
+                {!q && <LiveSpeaking empty={!all.length} onGrow={scroll.keep} />}
             </div>
             </div>
         </>

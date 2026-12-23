@@ -96,23 +96,41 @@ class CaptionStore {
     transcript: TranscriptLine[] = [];
     /** Bumped on every change; cheap for React to compare. */
     version = 0;
+    /** Bumped only when the transcript changes (a finished line, message, event...), not for
+     * words still being recognised or who's speaking, which change many times a second. */
+    transcriptVersion = 0;
     private lineId = 0;
     private listeners = new Set<() => void>();
+    private transcriptListeners = new Set<() => void>();
     private pending = false;
+    private transcriptPending = false;
 
     subscribe(fn: () => void) {
         this.listeners.add(fn);
         return () => void this.listeners.delete(fn);
     }
 
+    /** Only transcript changes: what the Live tab's lines and the read state follow. */
+    subscribeTranscript(fn: () => void) {
+        this.transcriptListeners.add(fn);
+        return () => void this.transcriptListeners.delete(fn);
+    }
+
     /** Batches updates into one notification per frame. */
-    private changed() {
+    private changed(transcript = false) {
         this.version++;
+        if (transcript) {
+            this.transcriptVersion++;
+            this.transcriptPending = true;
+        }
         if (this.pending) return;
         this.pending = true;
         requestAnimationFrame(() => {
             this.pending = false;
+            const t = this.transcriptPending;
+            this.transcriptPending = false;
             this.listeners.forEach(l => l());
+            if (t) this.transcriptListeners.forEach(l => l());
         });
     }
 
@@ -141,7 +159,7 @@ class CaptionStore {
             s.stableInterim = stablePrefix(s.interim, text);
             s.interim = text;
         }
-        this.changed();
+        this.changed(final);
     }
 
     /** A message sent in a watched channel: goes in the transcript, not the caption box. */
@@ -149,14 +167,14 @@ class CaptionStore {
         if (this.transcript.some(l => l.message?.id === message.id)) return;
         this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: message.content, message });
         if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
-        this.changed();
+        this.changed(true);
     }
 
     /** Someone joined, left, muted, started streaming... (self: you did). */
     presence(userId: string, who: Who, presence: Presence, self: boolean, at = Date.now()) {
         this.transcript.push({ id: ++this.lineId, t: at, userId, ...who, text: presenceText(presence, self), presence, self });
         if (this.transcript.length > MAX_TRANSCRIPT) this.transcript.splice(0, this.transcript.length - MAX_TRANSCRIPT);
-        this.changed();
+        this.changed(true);
     }
 
     /** Captions turned on or off (or you joined or left the call with them on). */
@@ -165,7 +183,7 @@ class CaptionStore {
         if (!last && event === "stopped") return;
         if (last?.event === event) return;
         this.transcript.push({ id: ++this.lineId, t: at, userId: "", name: "", color: null, avatar: null, text: "", event });
-        this.changed();
+        this.changed(true);
     }
 
     /** Called for each chunk of audio we hear from someone. */
@@ -208,7 +226,7 @@ class CaptionStore {
 
     clearTranscript() {
         this.transcript = [];
-        this.changed();
+        this.changed(true);
     }
 }
 
@@ -218,6 +236,13 @@ export const captions = new CaptionStore();
 export function useCaptions() {
     const [, setVersion] = useState(captions.version);
     useEffect(() => captions.subscribe(() => setVersion(captions.version)), []);
+    return captions;
+}
+
+/** Re-renders only when the transcript changes (not for words being recognised). */
+export function useTranscript() {
+    const [, setVersion] = useState(captions.transcriptVersion);
+    useEffect(() => captions.subscribeTranscript(() => setVersion(captions.transcriptVersion)), []);
     return captions;
 }
 
