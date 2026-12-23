@@ -74,6 +74,7 @@ const urlFor = provider => process.env.VC_RECAP_URL ?? provider.url;
 const MAX_LINES = 600;
 
 const ABOUT = `The lines are live speech-to-text captions (they contain recognition mistakes: read past them) and chat messages, each numbered.
+Chat messages are marked "(in #channel)"; square brackets in them, like [image], [video: clip.mp4] or [link: "Some article"], stand for what was posted, which you can't see: mention it as posted when it matters, and don't guess what it showed.
 Lines in brackets are events, for context: people joining or leaving, streams starting or stopping, and captions being turned off and back on (nothing was captured in between, so don't treat that gap as a topic). Use them to understand who was there and when; only mention them when it matters, e.g. who left before a decision.`;
 const ANSWER = `Answer only with JSON: {"bullets":[{"text":"...","lines":[numbers of the lines it comes from]}]}`;
 

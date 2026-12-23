@@ -18,7 +18,7 @@ import { ask, openFolder, SearchHit, SessionLine, SessionMeta, useApp } from "./
 import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions, useTranscript } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
-import { channelOf, ChannelMessage, useDiscordMessage } from "./discordMessage";
+import { channelOf, ChannelMessage, describeMessage, useDiscordMessage } from "./discordMessage";
 import { Icon } from "./icons";
 import { PLUGIN_VERSION } from "./version";
 import { Clip, clipIn, indexClips, Part, partsFor, play, PlayItem, stopPlayback, useLiveClips, usePlayback } from "./voice";
@@ -36,6 +36,15 @@ const BarCss = findCssClassesLazy("newMessagesBar", "barButtonMain", "barButtonA
 function cls<T extends object>(css: T, key: keyof T) {
     try { return (css[key] as unknown as string) ?? ""; } catch { return ""; }
 }
+
+// Discord's own message styles (the same lookups Vencord's ReviewDB uses), so caption lines and
+// chat messages look exactly like a channel's messages. If Discord renames them, the panel's
+// own look (drawn the same way) is used instead.
+const MsgCss = findCssClassesLazy("avatar", "wrapper", "cozy", "clickable", "username") as Record<string, string>;
+const RowCss = findCssClassesLazy("cozyMessage", "message", "groupStart", "buttons", "buttonsInner");
+const MarkupCss = findCssClassesLazy("markup", "codeContainer");
+const d = (key: string) => cls(MsgCss, key);
+const discordStyled = () => !!(d("wrapper") && d("contents") && d("header") && d("messageContent"));
 
 // The member list: hidden while the panel is open (it would squeeze the chat between two
 // sidebars), and shown again when it closes. Uses Discord's own toggle, so Discord's
@@ -122,6 +131,15 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2
 const fullFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
+/** Discord's timestamp next to a name: "Today at 2:01 AM", "Yesterday at...", or the date. */
+function calendarLabel(t: number) {
+    const day = new Date(t).toDateString();
+    if (day === new Date().toDateString()) return `Today at ${timeFmt.format(t)}`;
+    if (day === new Date(Date.now() - 86_400_000).toDateString()) return `Yesterday at ${timeFmt.format(t)}`;
+    return `${shortDateFmt.format(t)}, ${timeFmt.format(t)}`;
+}
+const shortDateFmt = new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "2-digit", year: "numeric" });
+
 function dayLabel(t: number) {
     const d = new Date(t).toDateString();
     if (d === new Date().toDateString()) return "Today";
@@ -170,6 +188,77 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
     const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase() || "?";
     return <div className="vc-captions-panel-avatar vc-captions-initials">{initials}</div>;
 }
+
+/**
+ * A line as a Discord message: avatar, name and time when it starts a group (a new person, or
+ * 5 minutes on), otherwise just the time in the margin on hover. children: what was said.
+ */
+function Row({ l, head, focused, heard, mark, tools, children }: {
+    l: Line; head: boolean; focused?: boolean; heard?: boolean; mark: string; tools?: ReactNode; children: ReactNode;
+}) {
+    const states = [focused && "vc-captions-msg-focus", heard && "vc-captions-msg-playing"];
+    if (!discordStyled()) {
+        return (
+            <div data-line-body className={["vc-captions-msg", head && "vc-captions-msg-head", ...states].filter(Boolean).join(" ")}>
+                {tools}
+                {head
+                    ? <Avatar name={l.name} avatar={l.avatar} />
+                    : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
+                <div className="vc-captions-msg-body">
+                    {head && (
+                        <div className="vc-captions-msg-meta">
+                            <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</span>
+                            <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
+                        </div>
+                    )}
+                    {children}
+                </div>
+            </div>
+        );
+    }
+    return (
+        <div
+            data-line-body
+            role="article"
+            className={[cls(RowCss, "message"), cls(RowCss, "cozyMessage"), head && cls(RowCss, "groupStart"), d("wrapper"), d("cozy"), d("zalgo"),
+                "vc-captions-drow", head && "vc-captions-drow-head", ...states].filter(Boolean).join(" ")}
+        >
+            {tools}
+            <div className={d("contents")}>
+                {head
+                    ? (
+                        <>
+                            <DiscordAvatar name={l.name} avatar={l.avatar} />
+                            <h3 className={d("header")}>
+                                <span className={d("headerText")}>
+                                    <span className={d("username")} style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</span>
+                                </span>
+                                <span className={`${d("timestamp")} ${d("timestampInline")}`}>
+                                    <time dateTime={new Date(l.t).toISOString()} title={fullFmt.format(l.t)}>{calendarLabel(l.t)}</time>
+                                </span>
+                            </h3>
+                        </>
+                    )
+                    : (
+                        <span className={`${d("timestamp")} ${d("timestampVisibleOnHover")} ${d("alt")}`}>
+                            <time dateTime={new Date(l.t).toISOString()} title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
+                        </span>
+                    )}
+                {children}
+            </div>
+        </div>
+    );
+}
+
+function DiscordAvatar({ name, avatar }: { name: string; avatar?: string | null; }) {
+    const [failed, setFailed] = useState(false);
+    if (avatar && !failed) return <img className={`${d("avatar")} vc-captions-davatar`} src={avatar} alt="" aria-hidden="true" draggable={false} onError={() => setFailed(true)} />;
+    const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase() || "?";
+    return <div className={`${d("avatar")} vc-captions-davatar vc-captions-initials`} aria-hidden="true">{initials}</div>;
+}
+
+/** Said text, styled as a Discord message's. */
+const Said = ({ children }: { children: ReactNode; }) => <div className={`${cls(MarkupCss, "markup")} ${d("messageContent")} vc-captions-msg-text`}>{children}</div>;
 
 interface Line { key: string | number; t: number; userId: string; name: string; text: string; from?: number; to?: number; color?: string | null; avatar?: string | null; message?: ChatMessage; event?: "started" | "stopped"; presence?: Presence; self?: boolean; }
 
@@ -223,7 +312,7 @@ function PresenceLine({ l, mark, focused }: { l: Line; mark: string; focused: bo
     const kind = l.presence!;
     const look = PRESENCE_LOOK[kind] ?? PRESENCE_LOOK.joined;
     return (
-        <div className={`vc-captions-msg vc-captions-presence vc-captions-presence-${look.tone}${focused ? " vc-captions-msg-focus" : ""}`}>
+        <div data-line-body className={`vc-captions-msg vc-captions-presence vc-captions-presence-${look.tone}${focused ? " vc-captions-msg-focus" : ""}`}>
             <span className="vc-captions-msg-gutter vc-captions-presence-icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24">
                     {look.slash && (
@@ -257,14 +346,15 @@ function NewMessagesBar({ count, since, onJump, onRecap }: { count: number; sinc
     return (
         <div className={`vc-captions-newbar ${cls(BarCss, "newMessagesBar")}`}>
             <button type="button" className={`vc-captions-newbar-main ${cls(BarCss, "barButtonMain")}`} onClick={onJump} aria-label="Jump to the first new message">
-                <span className={cls(BarCss, "span")}>{text}</span>
+                <span className={`vc-captions-newbar-text ${cls(BarCss, "span")}`}>{text}</span>
             </button>
             <div className={cls(BarCss, "buttonWrapper")}>
-                <button type="button" className={`vc-captions-newbar-recap ${cls(BarCss, "barButtonAlt")}`} onClick={onRecap} title="A few short points about what you missed">
-                    <span className={cls(BarCss, "markAsReadText")}>Recap</span>
+                <button type="button" className={`vc-captions-newbar-recap ${cls(BarCss, "barButtonAlt")}`} onClick={onRecap} title="Recap: a few short points about what you missed" aria-label="Recap what you missed">
+                    <Icon name="sparkles" />
+                    <span className={`vc-captions-newbar-label ${cls(BarCss, "markAsReadText")}`}>Recap</span>
                 </button>
-                <button type="button" className={`vc-captions-newbar-alt ${cls(BarCss, "barButtonAlt")}`} onClick={markAllRead}>
-                    <span className={cls(BarCss, "markAsReadText")}>Mark As Read</span>
+                <button type="button" className={`vc-captions-newbar-alt ${cls(BarCss, "barButtonAlt")}`} onClick={markAllRead} title="Mark As Read" aria-label="Mark As Read">
+                    <span className={`vc-captions-newbar-label ${cls(BarCss, "markAsReadText")}`}>Mark As Read</span>
                     <svg className={`vc-captions-newbar-icon ${cls(BarCss, "barButtonIcon")}`} width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                         <path fill="currentColor" d="M12.66 21.98c.4-.03.56-.51.28-.8l-.06-.06a3 3 0 1 1 4.24-4.24l.53.52c.2.2.5.2.7 0l2.53-2.52a3 3 0 0 1 .64-.5c.14-.07.24-.2.27-.34a10 10 0 1 0-18.24 3.32c.13.19.11.44-.04.61l-2.06 2.37A1 1 0 0 0 2.2 22H12c.22 0 .44 0 .66-.02Z" />
                         <path fill="currentColor" d="M23.7 17.7a1 1 0 0 0-1.4-1.4L18 20.58l-2.3-2.3a1 1 0 0 0-1.4 1.42l3 3a1 1 0 0 0 1.4 0l5-5Z" />
@@ -284,10 +374,11 @@ function jumpTo(m: ChatMessage) {
 }
 
 /**
- * A chat message line. Shown as Discord shows it in its channel (Discord's own message: avatar,
- * name, text, attachments, link previews...) in a box headed by its channel (click: go to it).
- * Until Discord's copy arrives, or if it can't (deleted, no access any more), or while
- * searching (to highlight matches), the saved copy is shown instead.
+ * A chat message line: part of its author's group like a caption (the header above it when
+ * the person changes), in a box headed by its channel (click: go to it). Inside, the message as
+ * Discord shows it (its text, attachments, image grids, link previews...), without Discord's own
+ * avatar and name. Until Discord's copy arrives, or if it can't (deleted, no access any more),
+ * or while searching (to highlight matches), the saved copy is shown instead.
  */
 function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef }: {
     l: Line; m: ChatMessage; head: boolean; focused: boolean; divider: boolean; newDay: boolean; mark: string;
@@ -297,33 +388,17 @@ function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef }: {
     const message = useDiscordMessage(m.channelId, m.id, ref);
     const channel = message ? channelOf(m.channelId) : null;
     const discord = !!message && !!channel && !mark;
-    const saved = (
-        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus"].filter(Boolean).join(" ")}>
-            {head
-                ? <Avatar name={l.name} avatar={l.avatar} />
-                : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
-            <div className="vc-captions-msg-body">
-                {head && (
-                    <div className="vc-captions-msg-meta">
-                        <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</span>
-                        <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
-                    </div>
-                )}
-                <MessageBox m={m} query={mark} />
-            </div>
-        </div>
-    );
     return (
         <div ref={el => { ref.current = el; if (focusRef) focusRef.current = el; }} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
             {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
             {divider && <NewDivider />}
-            {discord
-                ? (
-                    <div className={`vc-captions-discord-line${focused ? " vc-captions-msg-focus" : ""}`}>
-                        <div className="vc-captions-quote vc-captions-quote-discord">
-                            <button type="button" className="vc-captions-quote-head" onClick={() => jumpTo(m)} title="Go to this message">
-                                <ChannelIcon />{m.channelName}<span className="vc-captions-quote-jump">Jump</span>
-                            </button>
+            <Row l={l} head={head} focused={focused} mark={mark}>
+                <div className="vc-captions-chatbox">
+                    <button type="button" className="vc-captions-chatbox-head" onClick={() => jumpTo(m)} title="Go to this message">
+                        <ChannelIcon /><span>{m.channelName}</span><span className="vc-captions-chatbox-jump">Jump</span>
+                    </button>
+                    {discord
+                        ? (
                             <ErrorBoundary noop>
                                 <ChannelMessage
                                     id={`vc-captions-${m.id}`}
@@ -333,21 +408,21 @@ function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef }: {
                                     compact={false}
                                 />
                             </ErrorBoundary>
-                        </div>
-                    </div>
-                )
-                : saved}
+                        )
+                        : <SavedMessage m={m} query={mark} />}
+                </div>
+            </Row>
         </div>
     );
 }
 
-/** A chat message, quoted: click to go to it in its channel. */
-function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
+/** The copy of a chat message saved with the call: its text, images and files. */
+function SavedMessage({ m, query }: { m: ChatMessage; query: string; }) {
     // An image whose saved link no longer works (Discord's links expire) is listed by name.
     const [broken, setBroken] = useState<string[]>([]);
     const images = m.attachments.filter(a => a.image && a.url && !broken.includes(a.url));
     const files = m.attachments.filter(a => !(a.image && a.url) || broken.includes(a.url));
-    // An image opens full screen in Discord's own viewer (not the message), at the one clicked.
+    // An image opens full screen in Discord's own viewer, at the one clicked.
     const openImages = (e: { stopPropagation(): void; currentTarget: HTMLImageElement; }, start: number) => {
         e.stopPropagation();
         const shown = [...(e.currentTarget.parentElement?.querySelectorAll("img") ?? [])];
@@ -367,20 +442,8 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
         ? highlight(m.content, query)
         : Parser.parse(m.content, true, { channelId: m.channelId, messageId: m.id, allowLinks: true, allowEmojiLinks: true, viewingChannelId: SelectedChannelStore.getChannelId() });
     return (
-        <div
-            className="vc-captions-quote"
-            role="link"
-            tabIndex={0}
-            title="Go to this message"
-            onClick={e => {
-                // Links, mentions and spoilers inside keep working.
-                if ((e.target as HTMLElement).closest("a, [role=button], [class*=spoiler]")) return;
-                jumpTo(m);
-            }}
-            onKeyDown={e => { if (e.key === "Enter") jumpTo(m); }}
-        >
-            <div className="vc-captions-quote-head"><ChannelIcon />{m.channelName}</div>
-            {m.content && <div className="vc-captions-quote-body">{body}</div>}
+        <div className="vc-captions-chatbox-saved">
+            {m.content && <Said>{body}</Said>}
             {images.length > 0 && (
                 // Like Discord: one image at its own shape (up to 350 px tall), several in a grid.
                 <div className={`vc-captions-quote-images${images.length > 1 ? " vc-captions-quote-grid" : ""}`}>
@@ -479,7 +542,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                         </div>
                     );
                 }
-                const head = !!query || newDay || divider || !prev || !!prev.event || !!prev.presence || !!prev.message || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
+                const head = !!query || newDay || divider || !prev || !!prev.event || !!prev.presence || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
                 // A chat message: Discord's own message, in a box (see ChatLine).
                 if (l.message) {
                     return (
@@ -493,30 +556,16 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
                         {divider && <NewDivider />}
-                        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus", heard && "vc-captions-msg-playing"].filter(Boolean).join(" ")}>
-                            {clip && (
-                                <div className="vc-captions-msg-tools">
-                                    {heard
-                                        ? <button type="button" className="vc-captions-icon-btn" title="Stop" aria-label="Stop playing" onClick={stopPlayback}><Icon name="stop" /></button>
-                                        : <button type="button" className="vc-captions-icon-btn" title="Play" aria-label="Play this" onClick={() => playLine(l)}><Icon name="play" /></button>}
-                                    <button type="button" className="vc-captions-icon-btn" title="Play from here" aria-label="Play from here" onClick={() => playFrom(i)}><Icon name="playFrom" /></button>
-                                </div>
-                            )}
-                            {head
-                                ? <Avatar name={l.name} avatar={l.avatar} />
-                                : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
-                            <div className="vc-captions-msg-body">
-                                {head && (
-                                    <div className="vc-captions-msg-meta">
-                                        <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, marked)}</span>
-                                        <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
-                                    </div>
-                                )}
-                                {l.message
-                                    ? <MessageBox m={l.message} query={marked} />
-                                    : <div className="vc-captions-msg-text">{highlight(l.text, marked)}</div>}
+                        <Row l={l} head={head} focused={focused} heard={heard} mark={marked} tools={clip && (
+                            <div className="vc-captions-msg-tools">
+                                {heard
+                                    ? <button type="button" className="vc-captions-icon-btn" title="Stop" aria-label="Stop playing" onClick={stopPlayback}><Icon name="stop" /></button>
+                                    : <button type="button" className="vc-captions-icon-btn" title="Play" aria-label="Play this" onClick={() => playLine(l)}><Icon name="play" /></button>}
+                                <button type="button" className="vc-captions-icon-btn" title="Play from here" aria-label="Play from here" onClick={() => playFrom(i)}><Icon name="playFrom" /></button>
                             </div>
-                        </div>
+                        )}>
+                            <Said>{highlight(l.text, marked)}</Said>
+                        </Row>
                     </div>
                 );
             })}
@@ -525,7 +574,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
 }
 
 function asText(lines: Line[]) {
-    return lines.map(l => l.presence ? `[${timeFmt.format(l.t)}] ${l.self ? "You" : l.name} ${presenceText(l.presence, l.self)}` : `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.text}${l.message?.attachments.length ? ` [${l.message.attachments.map(a => a.name).join(", ")}]` : ""}`).join("\n");
+    return lines.map(l => l.presence ? `[${timeFmt.format(l.t)}] ${l.self ? "You" : l.name} ${presenceText(l.presence, l.self)}` : `[${timeFmt.format(l.t)}] ${l.name}${l.message ? ` (in ${l.message.channelName})` : ""}: ${l.message ? describeMessage(l.message, l.text) : l.text}`).join("\n");
 }
 
 function copy(lines: Line[]) {
@@ -673,7 +722,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                     <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
                 </div>
             )}
-            <SelectionRecap scroller={scroll.ref} lines={drawn} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
+            <SelectionRecap scroller={scroll.ref} lines={drawn} format={l => asText(l as Line[])} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
             <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={e => { scroll.onScroll(e); if (e.currentTarget.scrollTop < 80) showEarlier(); }}>
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
                 {from > 0 && (
@@ -819,7 +868,7 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                                     onMinimize={() => setMinimized(true)} onDelete={deleteRecap} onOpenSettings={onOpenSettings} />}
                         </div>
                     )}
-                {lines && <SelectionRecap scroller={scroller} lines={lines} onRecap={sel => picked.start(sel, `${sel.length} selected line${sel.length === 1 ? "" : "s"}`)} />}
+                {lines && <SelectionRecap scroller={scroller} lines={lines} format={l => asText(l as Line[])} onRecap={sel => picked.start(sel, `${sel.length} selected line${sel.length === 1 ? "" : "s"}`)} />}
                 <div className="vc-captions-panel-scroller" ref={scroller}>
                     {error && <div className="vc-captions-panel-empty">{error}</div>}
                     {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}

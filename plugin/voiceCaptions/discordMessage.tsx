@@ -103,3 +103,47 @@ export const channelOf = (channelId: string) => ChannelStore.getChannel(channelI
 
 /** Is the line's element on screen? For the caller's ref. */
 export const useLineRef = () => useRef<HTMLDivElement>(null);
+
+const VIDEO = /\.(mp4|webm|mov|mkv|avi)$/i;
+const AUDIO = /\.(mp3|ogg|wav|m4a|flac|opus)$/i;
+
+/**
+ * A chat message as text for Recap: what was typed, then what was posted, in brackets, e.g.
+ * "look [image] [link: "Some article"]". From Discord's copy when it has one (attachments,
+ * link previews, stickers), otherwise from the copy saved with the call.
+ */
+export function describeMessage(m: { id: string; channelId: string; content?: string; attachments?: { name: string; image: boolean; }[]; }, text = m.content ?? "") {
+    const tags: string[] = [];
+    const fetched = cache.get(keyOf(m.channelId, m.id));
+    const live = (MessageStore.getMessage(m.channelId, m.id) ?? (fetched && fetched !== "loading" ? fetched.message : null)) as any;
+    if (live) {
+        for (const a of live.attachments ?? []) {
+            const name = String(a.filename ?? String(a.url ?? "").split(/[?#]/)[0].split("/").pop() ?? "file");
+            const type = String(a.content_type ?? "");
+            if (type === "image/gif" || /\.gif$/i.test(name)) tags.push("[gif]");
+            else if (type.startsWith("image/") || /\.(png|jpe?g|webp|avif|bmp)$/i.test(name)) tags.push("[image]");
+            else if (type.startsWith("video/") || VIDEO.test(name)) tags.push(`[video: ${name}]`);
+            else if (type.startsWith("audio/") || AUDIO.test(name)) tags.push(`[audio: ${name}]`);
+            else tags.push(`[file: ${name}]`);
+        }
+        for (const e of live.embeds ?? []) {
+            const kind = String(e.type ?? "");
+            const title = String(e.rawTitle ?? e.title ?? e.provider?.name ?? "").trim();
+            if (kind === "image") tags.push("[image]");
+            else if (kind === "gifv") tags.push("[gif]");
+            else if (kind === "video") tags.push(title ? `[video: "${title}"]` : "[video]");
+            else if (title) tags.push(`[link: "${title}"]`);
+            else if (e.url) { try { tags.push(`[link: ${new URL(e.url).hostname}]`); } catch { tags.push("[link]"); } }
+        }
+        for (const st of live.stickerItems ?? live.sticker_items ?? []) tags.push(`[sticker: ${st.name ?? "sticker"}]`);
+    } else {
+        for (const a of m.attachments ?? []) {
+            if (/\.gif$/i.test(a.name)) tags.push("[gif]");
+            else if (a.image) tags.push("[image]");
+            else if (VIDEO.test(a.name)) tags.push(`[video: ${a.name}]`);
+            else if (AUDIO.test(a.name)) tags.push(`[audio: ${a.name}]`);
+            else tags.push(`[file: ${a.name}]`);
+        }
+    }
+    return [text.trim(), ...tags].filter(Boolean).join(" ");
+}

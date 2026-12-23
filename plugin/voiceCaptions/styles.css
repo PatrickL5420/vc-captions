@@ -1487,3 +1487,326 @@ button.vc-captions-recap-point:hover {
 .vc-captions-quote-discord [class*="message_"] {
     background: transparent !important;
 }
+
+/* ---- Recap, AI-styled: a soft blue-violet-rose edge and glow, livelier on hover. ---- */
+@property --vc-ai-angle {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 120deg;
+}
+
+@keyframes vc-ai-turn {
+    to { --vc-ai-angle: 480deg; }
+}
+
+@keyframes vc-ai-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+}
+
+.vc-captions-ai {
+    --vc-ai-edge: conic-gradient(from var(--vc-ai-angle), #4285f4, #9b72cb, #d96570, #9b72cb, #4285f4);
+    --vc-ai-fill: var(--background-surface-higher, var(--background-floating, #111214));
+    border: 1px solid transparent !important;
+    background:
+        linear-gradient(135deg, rgb(66 133 244 / 7%), rgb(155 114 203 / 5%) 50%, rgb(217 101 112 / 6%)) padding-box,
+        linear-gradient(var(--vc-ai-fill), var(--vc-ai-fill)) padding-box,
+        var(--vc-ai-edge) border-box !important;
+    box-shadow:
+        0 4px 22px -10px rgb(66 133 244 / 45%),
+        0 6px 26px -12px rgb(217 101 112 / 35%),
+        var(--shadow-low, 0 2px 6px rgb(0 0 0 / 18%)) !important;
+    transition: box-shadow 0.35s ease, transform 0.35s ease;
+}
+
+.vc-captions-ai:hover {
+    animation: vc-ai-turn 6s linear infinite;
+    box-shadow:
+        0 6px 30px -8px rgb(66 133 244 / 55%),
+        0 8px 32px -10px rgb(217 101 112 / 45%),
+        var(--shadow-low, 0 2px 6px rgb(0 0 0 / 18%)) !important;
+}
+
+.vc-captions-recap.vc-captions-ai,
+.vc-captions-recap-banner.vc-captions-ai {
+    animation: vc-ai-in 0.25s ease-out;
+}
+
+.vc-captions-recap.vc-captions-ai:hover,
+.vc-captions-recap-banner.vc-captions-ai:hover {
+    animation: vc-ai-turn 6s linear infinite;
+}
+
+/* The sparkle reads in the same colours. */
+.vc-captions-ai svg:first-child,
+.vc-captions-recap-head > svg,
+.vc-captions-newbar-recap svg {
+    color: #a58cf0;
+    filter: drop-shadow(0 0 4px rgb(155 114 203 / 45%));
+    transition: transform 0.35s ease;
+}
+
+.vc-captions-ai:hover svg:first-child,
+.vc-captions-newbar-recap:hover svg {
+    transform: rotate(18deg) scale(1.1);
+}
+
+/* Recap buttons over selected text and on the line box: a small glowing pill. */
+.vc-captions-selrecap.vc-captions-ai,
+.vc-captions-linebox-recap {
+    --vc-ai-fill: var(--background-surface-highest, var(--background-floating, #18191c));
+    color: var(--text-default, var(--text-normal, #f2f3f5));
+    border-radius: 999px;
+}
+
+.vc-captions-selrecap.vc-captions-ai:hover {
+    transform: translate(-50%, calc(-100% - 6px)) translateY(-1px);
+}
+
+/* Whole-line selection: the text highlight goes while dragging across lines... */
+.vc-captions-linesel ::selection {
+    background: transparent;
+}
+
+/* ...and the lines sit in one glowing box instead. */
+.vc-captions-linebox-clip {
+    position: fixed;
+    z-index: 4;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.vc-captions-linebox {
+    position: absolute;
+    left: 6px;
+    right: 10px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgb(66 133 244 / 9%), rgb(155 114 203 / 7%) 50%, rgb(217 101 112 / 8%));
+    box-shadow: 0 0 24px -6px rgb(155 114 203 / 45%), inset 0 0 18px -10px rgb(66 133 244 / 50%);
+    animation: vc-ai-in 0.18s ease-out;
+    transition: top 0.08s ease, height 0.08s ease;
+}
+
+.vc-captions-linebox::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: inherit;
+    background: conic-gradient(from var(--vc-ai-angle), #4285f4, #9b72cb, #d96570, #9b72cb, #4285f4);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0.85;
+    animation: vc-ai-turn 8s linear infinite;
+}
+
+.vc-captions-linebox-recap {
+    position: absolute;
+    right: 18px;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.625rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transform: translateY(-50%);
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.vc-captions-linebox-recap:hover {
+    transform: translateY(calc(-50% - 1px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-captions-ai,
+    .vc-captions-ai:hover,
+    .vc-captions-linebox,
+    .vc-captions-linebox::before {
+        animation: none !important;
+        transition: none;
+    }
+}
+
+/* The new-messages bar: its text gives way first; Recap and Mark As Read never get cut, and
+   become icons when the panel is narrow (as Discord does in tight spaces). */
+.vc-captions-newbar {
+    container-type: inline-size;
+}
+
+.vc-captions-newbar-main {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden;
+}
+
+.vc-captions-newbar-text {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-captions-newbar > :not(.vc-captions-newbar-main) {
+    flex: none !important;
+}
+
+.vc-captions-newbar-recap,
+.vc-captions-newbar-alt {
+    display: inline-flex !important;
+    flex: none !important;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.vc-captions-newbar-recap svg {
+    width: 14px;
+    height: 14px;
+}
+
+/* Narrower: Mark As Read becomes its icon first, then Recap. */
+@container (max-width: 440px) {
+    .vc-captions-newbar-alt .vc-captions-newbar-label {
+        display: none !important;
+    }
+}
+
+@container (max-width: 340px) {
+    .vc-captions-newbar-recap .vc-captions-newbar-label {
+        display: none !important;
+    }
+}
+
+/* On the bar's blue, the sparkle stays white with a soft glow. */
+.vc-captions-newbar-recap svg {
+    color: currentColor !important;
+    filter: drop-shadow(0 0 3px rgb(255 255 255 / 55%)) !important;
+}
+
+/* ---- Lines drawn with Discord's own message styles (2.16). ---- */
+.vc-captions-drow {
+    position: relative;
+}
+
+.vc-captions-drow:hover {
+    background-color: var(--background-message-hover, var(--background-mod-subtle, rgb(255 255 255 / 3%)));
+}
+
+.vc-captions-drow:hover > .vc-captions-msg-tools {
+    display: flex;
+}
+
+.vc-captions-drow .vc-captions-initials {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: var(--chat-avatar-size, 40px);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+/* A chat message: a box in its author's group, headed by its channel. */
+.vc-captions-chatbox {
+    max-width: 100%;
+    margin: 0.25rem 0 0.125rem;
+    padding: 0.375rem 0 0.25rem;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 8%));
+    border-radius: var(--radius-md, 8px);
+    background: var(--background-base-lower, rgb(0 0 0 / 14%));
+    text-indent: 0;
+    white-space: normal;
+}
+
+.vc-captions-chatbox-head {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    width: 100%;
+    margin: 0 0 0.125rem;
+    padding: 0 0.75rem;
+    border: 0;
+    background: none;
+    color: var(--text-muted, #949ba4);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.125rem;
+    text-align: start;
+    cursor: pointer;
+}
+
+.vc-captions-chatbox-head:hover {
+    color: var(--text-default, var(--text-normal, #dbdee1));
+}
+
+.vc-captions-chatbox-head svg {
+    width: 14px;
+    height: 14px;
+}
+
+.vc-captions-chatbox-jump {
+    margin-inline-start: auto;
+    color: var(--text-link, #00a8fc);
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+
+.vc-captions-chatbox:hover .vc-captions-chatbox-jump {
+    opacity: 1;
+}
+
+.vc-captions-chatbox-saved {
+    padding: 0 0.75rem 0.125rem;
+}
+
+/* Discord's message inside the box: no avatar or name of its own (they're above the box),
+   no gutter, no hover background, and no message tools. */
+.vc-captions-chatbox [class*="contents_"] > [class*="avatar_"],
+.vc-captions-chatbox [class*="contents_"] > [class*="avatarDecoration_"],
+.vc-captions-chatbox [class*="contents_"] > h3[class*="header_"],
+.vc-captions-chatbox [class*="timestampVisibleOnHover_"],
+.vc-captions-chatbox [class*="buttonContainer_"] {
+    display: none !important;
+}
+
+.vc-captions-chatbox [class*="wrapper_"][class*="cozy_"] {
+    margin: 0 !important;
+    padding: 0 0.75rem 0.125rem !important;
+    background: transparent !important;
+}
+
+.vc-captions-chatbox [class*="messageListItem_"] {
+    list-style: none;
+}
+
+/* Discord sizes pictures and videos for a full-width channel: here they shrink to the box. */
+.vc-captions-chatbox {
+    overflow: hidden;
+}
+
+.vc-captions-chatbox img,
+.vc-captions-chatbox video,
+.vc-captions-chatbox [class*="imageWrapper_"],
+.vc-captions-chatbox [class*="imageContainer_"],
+.vc-captions-chatbox [class*="mosaicItem_"],
+.vc-captions-chatbox [class*="visualMediaItemContainer_"],
+.vc-captions-chatbox [class*="embedFull_"],
+.vc-captions-chatbox article {
+    max-width: 100% !important;
+}
+
+.vc-captions-chatbox img,
+.vc-captions-chatbox video {
+    height: auto !important;
+}
+
+/* An open recap sits above the line box it came from. */
+.vc-captions-linebox-clip {
+    z-index: 2;
+}
+
+.vc-captions-recap-float {
+    z-index: 5;
+}
