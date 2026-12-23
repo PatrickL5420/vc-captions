@@ -18,6 +18,7 @@ import { ask, openFolder, SearchHit, SessionLine, SessionMeta, useApp } from "./
 import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions, useTranscript } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
+import { channelOf, ChannelMessage, useDiscordMessage } from "./discordMessage";
 import { Icon } from "./icons";
 import { PLUGIN_VERSION } from "./version";
 import { Clip, clipIn, indexClips, play, stopPlayback, useLiveClips, usePlayback } from "./voice";
@@ -282,10 +283,70 @@ function jumpTo(m: ChatMessage) {
     NavigationRouter.transitionTo(`/channels/${m.guildId ?? "@me"}/${m.channelId}/${m.id}`);
 }
 
+/**
+ * A chat message line. Shown as Discord shows it in its channel (Discord's own message: avatar,
+ * name, text, attachments, link previews...) in a box headed by its channel (click: go to it).
+ * Until Discord's copy arrives, or if it can't (deleted, no access any more), or while
+ * searching (to highlight matches), the saved copy is shown instead.
+ */
+function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef }: {
+    l: Line; m: ChatMessage; head: boolean; focused: boolean; divider: boolean; newDay: boolean; mark: string;
+    focusRef?: { current: HTMLDivElement | null; };
+}) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    const message = useDiscordMessage(m.channelId, m.id, ref);
+    const channel = message ? channelOf(m.channelId) : null;
+    const discord = !!message && !!channel && !mark;
+    const saved = (
+        <div className={["vc-captions-msg", head && "vc-captions-msg-head", focused && "vc-captions-msg-focus"].filter(Boolean).join(" ")}>
+            {head
+                ? <Avatar name={l.name} avatar={l.avatar} />
+                : <time className="vc-captions-msg-gutter" title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>}
+            <div className="vc-captions-msg-body">
+                {head && (
+                    <div className="vc-captions-msg-meta">
+                        <span className="vc-captions-msg-name" style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</span>
+                        <time title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
+                    </div>
+                )}
+                <MessageBox m={m} query={mark} />
+            </div>
+        </div>
+    );
+    return (
+        <div ref={el => { ref.current = el; if (focusRef) focusRef.current = el; }} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
+            {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+            {divider && <NewDivider />}
+            {discord
+                ? (
+                    <div className={`vc-captions-discord-line${focused ? " vc-captions-msg-focus" : ""}`}>
+                        <div className="vc-captions-quote vc-captions-quote-discord">
+                            <button type="button" className="vc-captions-quote-head" onClick={() => jumpTo(m)} title="Go to this message">
+                                <ChannelIcon />{m.channelName}<span className="vc-captions-quote-jump">Jump</span>
+                            </button>
+                            <ErrorBoundary noop>
+                                <ChannelMessage
+                                    id={`vc-captions-${m.id}`}
+                                    message={message}
+                                    channel={channel}
+                                    subscribeToComponentDispatch={false}
+                                    compact={false}
+                                />
+                            </ErrorBoundary>
+                        </div>
+                    </div>
+                )
+                : saved}
+        </div>
+    );
+}
+
 /** A chat message, quoted: click to go to it in its channel. */
 function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
-    const images = m.attachments.filter(a => a.image && a.url);
-    const files = m.attachments.filter(a => !(a.image && a.url));
+    // An image whose saved link no longer works (Discord's links expire) is listed by name.
+    const [broken, setBroken] = useState<string[]>([]);
+    const images = m.attachments.filter(a => a.image && a.url && !broken.includes(a.url));
+    const files = m.attachments.filter(a => !(a.image && a.url) || broken.includes(a.url));
     // An image opens full screen in Discord's own viewer (not the message), at the one clicked.
     const openImages = (e: { stopPropagation(): void; currentTarget: HTMLImageElement; }, start: number) => {
         e.stopPropagation();
@@ -323,7 +384,7 @@ function MessageBox({ m, query }: { m: ChatMessage; query: string; }) {
             {images.length > 0 && (
                 // Like Discord: one image at its own shape (up to 350 px tall), several in a grid.
                 <div className={`vc-captions-quote-images${images.length > 1 ? " vc-captions-quote-grid" : ""}`}>
-                    {images.slice(0, 4).map((a, i) => <img key={i} src={a.url} alt={a.name} loading="lazy" onClick={e => openImages(e, i)} />)}
+                    {images.slice(0, 4).map((a, i) => <img key={a.url} src={a.url} alt={a.name} loading="lazy" onClick={e => openImages(e, i)} onError={() => setBroken(b => [...b, a.url])} />)}
                 </div>
             )}
             {(files.length > 0 || images.length > 4) && (
@@ -384,8 +445,15 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                         </div>
                     );
                 }
+                const head = !!query || newDay || divider || !prev || !!prev.event || !!prev.presence || !!prev.message || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
+                // A chat message: Discord's own message, in a box (see ChatLine).
+                if (l.message) {
+                    return (
+                        <ChatLine key={l.key} l={l} m={l.message} head={head} focused={focused} divider={divider} newDay={newDay} mark={marked}
+                            focusRef={focused ? focusRef : undefined} />
+                    );
+                }
                 const clip = clipOf(l);
-                const head = !!query || newDay || divider || !prev || !!prev.event || !!prev.presence || prev.userId !== l.userId || l.t - prev.t > 5 * 60_000;
                 return (
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
                         {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}

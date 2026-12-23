@@ -1,2 +1,2 @@
 // Keep in step with package.json (CI checks it).
-export const PLUGIN_VERSION = "2.13.3";
+export const PLUGIN_VERSION = "2.14.0";
