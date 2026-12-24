@@ -124,12 +124,14 @@ export function DayDivider({ children }: { children: ReactNode; }) {
 
 /* ---- Radio cards: Discord's radio group, as in its settings ---- */
 
-const RadioCss = findCssClassesLazy("radioBar", "itemFilled", "radioPositionLeft", "radioIndicator", "radioIndicatorChecked", "radioIconForeground");
+// Discord keeps these in separate modules, so each is looked up on its own.
+const RadioBarCss = findCssClassesLazy("radioBar", "radioPositionLeft");
+const RadioItemCss = findCssClassesLazy("itemFilled", "collapsibleItem");
 
 export interface RadioOption<T> { value: T; name: ReactNode; description?: ReactNode; disabled?: boolean; after?: ReactNode; }
 
 export function RadioCards<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: RadioOption<T>[]; onChange(v: T): void; }) {
-    const discord = !!cls(RadioCss, "radioBar");
+    const discord = !!(cls(RadioBarCss, "radioBar") && cls(RadioItemCss, "itemFilled"));
     return (
         <div role="radiogroup" aria-label={label} className={join("vc-captions-radios", !discord && "vc-captions-radios-own")}>
             {options.map(o => {
@@ -141,19 +143,19 @@ export function RadioCards<T extends string>({ label, value, options, onChange }
                         aria-checked={on}
                         aria-disabled={o.disabled}
                         tabIndex={on || (!value && !o.disabled) ? 0 : -1}
-                        className={join("vc-captions-radio", cls(RadioCss, "item"), cls(RadioCss, "itemFilled"), o.disabled && cls(RadioCss, "disabled"), o.disabled && "vc-captions-radio-disabled")}
+                        className={join("vc-captions-radio", discord && cls(RadioItemCss, "item"), discord && cls(RadioItemCss, "itemFilled"), o.disabled && discord && cls(RadioItemCss, "disabled"), o.disabled && "vc-captions-radio-disabled")}
                         onClick={e => { if (!o.disabled && !(e.target as Element).closest("button")) onChange(o.value); }}
                         onKeyDown={e => { if ((e.key === " " || e.key === "Enter") && !o.disabled) { e.preventDefault(); onChange(o.value); } }}
                     >
                         <div
-                            className={join("vc-captions-radio-bar", cls(RadioCss, "radioBar"), cls(RadioCss, "radioPositionLeft"))}
+                            className={join("vc-captions-radio-bar", discord && cls(RadioBarCss, "radioBar"), discord && cls(RadioBarCss, "radioPositionLeft"))}
                             style={{ ["--radio-bar-accent-color" as string]: on ? "var(--control-brand-foreground, var(--brand-500))" : "var(--interactive-muted, transparent)" }}
                         >
-                            <svg className={join("vc-captions-radio-dot", cls(RadioCss, "radioIndicator"), on && cls(RadioCss, "radioIndicatorChecked"))} width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                            <svg className="vc-captions-radio-dot" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
-                                {on && <circle cx="12" cy="12" r="5" className={cls(RadioCss, "radioIconForeground")} fill="currentColor" />}
+                                {on && <circle cx="12" cy="12" r="5" fill="currentColor" />}
                             </svg>
-                            <div className={join("vc-captions-radio-info", cls(RadioCss, "info"))}>
+                            <div className={join("vc-captions-radio-info", discord && cls(RadioItemCss, "info"))}>
                                 <div className="vc-captions-radio-name">{o.name}</div>
                                 {o.description && <div className="vc-captions-radio-desc">{o.description}</div>}
                             </div>
