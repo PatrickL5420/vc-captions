@@ -6,11 +6,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { Button, type ButtonProps } from "@components/Button";
+import { Card } from "@components/Card";
+import { FormSwitch } from "@components/FormSwitch";
+import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { copyToClipboard } from "@utils/clipboard";
-import { showToast, useState } from "@webpack/common";
+import { Select, showToast, TextInput, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
 import { AppModel, ask, getApp, openFolder, useApp } from "./appstate";
+import { DiscordTooltips, RadioCards } from "./discordui";
 import { canRecord } from "./voice";
 
 /** Set by index.tsx, so these screens can start the app or run the mic test. */
@@ -32,18 +38,14 @@ async function run(cmd: string, args: Record<string, unknown> = {}) {
     }
 }
 
+/** Discord's button (Vencord keeps it matching): secondary unless said otherwise. */
+const Btn = ({ variant = "secondary", size = "small", ...rest }: ButtonProps) => <Button variant={variant} size={size} {...rest} />;
+
 const save = (settings: Record<string, unknown>, extra: Record<string, unknown> = {}) => run("save", { settings, ...extra });
 
+/** A setting that's on or off: Discord's switch row, as in its own settings. */
 function Toggle({ label, note, checked, onChange, disabled }: { label: string; note?: string; checked: boolean; onChange(v: boolean): void; disabled?: boolean; }) {
-    return (
-        <label className="vc-captions-row">
-            <span className="vc-captions-row-text">
-                <span>{label}</span>
-                {note && <small>{note}</small>}
-            </span>
-            <input type="checkbox" role="switch" className="vc-captions-switch" checked={checked} disabled={disabled} onChange={e => onChange(e.currentTarget.checked)} />
-        </label>
-    );
+    return <FormSwitch title={label} description={note} value={checked} disabled={disabled} onChange={onChange} className="vc-captions-switchrow" />;
 }
 
 export function Progress({ d, sizeMB, label }: { d: NonNullable<AppModel["download"]>; sizeMB: number; label: string; }) {
@@ -65,35 +67,35 @@ export function AppStatus({ compact = false }: { compact?: boolean; }) {
     const [starting, setStarting] = useState(false);
     if (!app.connected) {
         return (
-            <div className="vc-captions-card">
+            <Card className="vc-captions-card">
                 <b>The VoiceCaptions app isn't running.</b>
                 <span>It does the speech recognition. Start it, or install it from the Releases page.</span>
                 <div className="vc-captions-actions">
-                    <button type="button" className="vc-captions-btn primary" disabled={starting} onClick={async () => {
+                    <Btn variant="primary" size="medium" disabled={starting} onClick={async () => {
                         setStarting(true);
                         await actions.startApp();
                         setTimeout(() => setStarting(false), 8000);
-                    }}>{starting ? "Starting…" : "Start VoiceCaptions"}</button>
-                    <button type="button" className="vc-captions-btn" onClick={() => VencordNative.native.openExternal("https://github.com/PatrickL5420/vc-captions/releases")}>Download</button>
+                    }}>{starting ? "Starting…" : "Start VoiceCaptions"}</Btn>
+                    <Btn size="medium" onClick={() => VencordNative.native.openExternal("https://github.com/PatrickL5420/vc-captions/releases")}>Download</Btn>
                 </div>
-            </div>
+            </Card>
         );
     }
     if (app.oldApp) {
         return (
-            <div className="vc-captions-card">
+            <Card className="vc-captions-card">
                 <b>Update the VoiceCaptions app to use these settings here.</b>
                 <span>This version of the app only has its own window for settings. Version 0.6 or newer adds them to Discord.</span>
-            </div>
+            </Card>
         );
     }
     if (!app.authed) {
         return app.version ? (
-            <div className="vc-captions-card">
+            <Card className="vc-captions-card">
                 <b>Discord couldn't unlock VoiceCaptions' settings.</b>
                 <span>The app keeps a key in its data folder (plugin-token) and Discord couldn't read it. Restart the app, then Discord.</span>
-            </div>
-        ) : <div className="vc-captions-card"><span>Connecting to VoiceCaptions…</span></div>;
+            </Card>
+        ) : <Card className="vc-captions-card"><span>Connecting to VoiceCaptions…</span></Card>;
     }
     if (compact) return null;
     const st = app.state;
@@ -107,28 +109,20 @@ export function AppStatus({ compact = false }: { compact?: boolean; }) {
     );
 }
 
-function ModelRow({ m, selected }: { m: AppModel; selected: boolean; }) {
+/** The model's button: download, cancel, or delete; with its progress. */
+function ModelActions({ m }: { m: AppModel; }) {
     const d = m.download;
-    return (
-        <div className={selected ? "vc-captions-model selected" : "vc-captions-model"}>
-            <label className="vc-captions-model-main">
-                <input type="radio" name="vc-captions-model" checked={selected} disabled={!m.installed} onChange={() => void save({ model: m.id })} />
-                <span className="vc-captions-row-text">
-                    <span>{m.name}</span>
-                    <small>{m.description}</small>
-                </span>
-            </label>
-            {d && !d.error
-                ? <div className="vc-captions-model-dl">
-                    <Progress d={d} sizeMB={m.downloadMB} label={`Downloading ${m.name}`} />
-                    <button type="button" className="vc-captions-btn small" onClick={() => void run("cancel", { id: m.id })}>Cancel</button>
-                </div>
-                : m.installed
-                    ? <button type="button" className="vc-captions-btn small" title="Delete this model from your PC" onClick={() => void run("remove", { id: m.id })}>Delete</button>
-                    : <button type="button" className="vc-captions-btn small primary" onClick={() => void run("download", { id: m.id })}>{d?.error ? "Retry" : `Download ${m.downloadMB} MB`}</button>}
-            {d?.error && <small className="vc-captions-err">Download failed: {d.error}</small>}
-        </div>
-    );
+    if (d && !d.error) {
+        return (
+            <div className="vc-captions-model-dl">
+                <Progress d={d} sizeMB={m.downloadMB} label={`Downloading ${m.name}`} />
+                <Btn onClick={() => void run("cancel", { id: m.id })}>Cancel</Btn>
+            </div>
+        );
+    }
+    return m.installed
+        ? <Btn title="Delete this model from your PC" onClick={() => void run("remove", { id: m.id })}>Delete</Btn>
+        : <Btn variant="primary" onClick={() => void run("download", { id: m.id })}>{d?.error ? "Retry" : `Download ${m.downloadMB} MB`}</Btn>;
 }
 
 function ExtraDownload({ kind }: { kind: AppModel["kind"]; }) {
@@ -138,7 +132,7 @@ function ExtraDownload({ kind }: { kind: AppModel["kind"]; }) {
         return (
             <div className="vc-captions-inline-err">
                 <small className="vc-captions-err">Download failed: {m.download.error}</small>
-                <button type="button" className="vc-captions-btn small" onClick={() => void run("download", { id: m.id })}>Retry</button>
+                <Btn onClick={() => void run("download", { id: m.id })}>Retry</Btn>
             </div>
         );
     }
@@ -154,8 +148,8 @@ function KeyField({ field, clearFlag, clearValue = true, hasKey, hint, placehold
             <div className="vc-captions-row">
                 <span className="vc-captions-row-text"><span>API key</span><small>Saved in the VoiceCaptions app, ending in {hint}</small></span>
                 <span className="vc-captions-actions">
-                    <button type="button" className="vc-captions-btn small" onClick={() => setEditing(true)}>Replace</button>
-                    <button type="button" className="vc-captions-btn small danger" onClick={() => void save({}, { [clearFlag]: clearValue })}>Remove</button>
+                    <Btn onClick={() => setEditing(true)}>Replace</Btn>
+                    <Btn variant="dangerSecondary" onClick={() => void save({}, { [clearFlag]: clearValue })}>Remove</Btn>
                 </span>
             </div>
         );
@@ -167,9 +161,9 @@ function KeyField({ field, clearFlag, clearValue = true, hasKey, hint, placehold
             const ok = await save({ [field]: key.trim() });
             if (ok) { setKey(""); setEditing(false); }
         }}>
-            <input type="password" placeholder={placeholder} value={key} onChange={e => setKey(e.currentTarget.value)} autoComplete="off" spellCheck={false} />
-            <button type="submit" className="vc-captions-btn primary" disabled={!key.trim()}>Save</button>
-            {hasKey && <button type="button" className="vc-captions-btn" onClick={() => setEditing(false)}>Cancel</button>}
+            <TextInput type="password" placeholder={placeholder} value={key} onChange={v => setKey(v)} autoComplete="off" spellCheck={false} aria-label="API key" className="vc-captions-key-input" />
+            <Btn type="submit" variant="primary" size="medium" disabled={!key.trim()}>Save</Btn>
+            {hasKey && <Btn size="medium" onClick={() => setEditing(false)}>Cancel</Btn>}
             <small>{help}</small>
         </form>
     );
@@ -180,12 +174,19 @@ function RecordingVoice() {
     const s = useApp().settings!;
     const supported = canRecord();
     const choose = (label: string, value: number, options: [number, string][], key: "audioKeepDays" | "audioMaxMB") => (
-        <label className="vc-captions-row">
+        <div className="vc-captions-row">
             <span className="vc-captions-row-text"><span>{label}</span></span>
-            <select className="vc-captions-select" value={value} disabled={!s.recordAudio} onChange={e => void save({ [key]: Number(e.currentTarget.value) })}>
-                {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-        </label>
+            <div className="vc-captions-select-wrap">
+                <Select
+                    options={options.map(([v, l]) => ({ value: v, label: l }))}
+                    isSelected={v => v === value}
+                    select={v => void save({ [key]: Number(v) })}
+                    serialize={v => String(v)}
+                    isDisabled={!s.recordAudio}
+                    closeOnSelect
+                />
+            </div>
+        </div>
     );
     return (
         <>
@@ -200,7 +201,7 @@ function RecordingVoice() {
             />
             {choose("Keep recordings for", s.audioKeepDays ?? 30, [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "A year"], [0, "Until there's no room"]], "audioKeepDays")}
             {choose("Room for recordings", s.audioMaxMB ?? 2048, [[512, "512 MB"], [1024, "1 GB"], [2048, "2 GB"], [5120, "5 GB"], [10240, "10 GB"]], "audioMaxMB")}
-            <p className="vc-captions-note">About 11 MB per hour of talking. Past these, the oldest calls' recordings are deleted first; their captions stay.</p>
+            <Paragraph size="sm" className="vc-captions-note">About 11 MB per hour of talking. Past these, the oldest calls' recordings are deleted first; their captions stay.</Paragraph>
         </>
     );
 }
@@ -224,14 +225,12 @@ function RecapService() {
     const hint = s.recapKeys?.[id] ?? (id === "groq" ? s.recapKeyHint ?? "" : "");
     return (
         <>
-            <div className="vc-captions-seg" role="radiogroup" aria-label="Recap service">
-                {(Object.keys(RECAP_SERVICES) as (keyof typeof RECAP_SERVICES)[]).map(k => (
-                    <button key={k} type="button" role="radio" aria-checked={id === k} className={id === k ? "on" : ""} onClick={() => void save({ recapProvider: k })}>
-                        {RECAP_SERVICES[k].name}
-                    </button>
-                ))}
-            </div>
-            <p className="vc-captions-note">{service.note}</p>
+            <RadioCards
+                label="Recap service"
+                value={id}
+                onChange={k => void save({ recapProvider: k })}
+                options={(Object.keys(RECAP_SERVICES) as (keyof typeof RECAP_SERVICES)[]).map(k => ({ value: k, name: RECAP_SERVICES[k].name, description: RECAP_SERVICES[k].note }))}
+            />
             <KeyField key={id} field={`${id}Key`} clearFlag="clearRecapKey" clearValue={id} hasKey={!!hint} hint={hint} placeholder={`Paste a ${service.name} API key`}
                 help={`Free: sign in at ${service.site} and create an API key. It's stored by the app on this PC, not in Discord.`} />
         </>
@@ -242,18 +241,18 @@ function UpdateRow() {
     const u = useApp().update;
     const s = useApp().settings!;
     let status = "Up to date.";
-    let button: ReactNode = <button type="button" className="vc-captions-btn small" disabled={u?.checking} onClick={() => void run("check-update")}>{u?.checking ? "Checking…" : "Check now"}</button>;
+    let button: ReactNode = <Btn disabled={u?.checking} onClick={() => void run("check-update")}>{u?.checking ? "Checking…" : "Check now"}</Btn>;
     if (u?.installing) {
         status = "Downloading the update…";
         button = null;
     } else if (u?.ready) {
         status = `Version ${u.info?.latest} is ready.`;
-        button = <button type="button" className="vc-captions-btn small primary" onClick={() => actions.finishUpdate()}>Restart to update</button>;
+        button = <Btn variant="primary" onClick={() => actions.finishUpdate()}>Restart to update</Btn>;
     } else if (u?.info?.available) {
         status = u.needsPlugin ? `Version ${u.info.latest} needs plugin ${u.needsPlugin} or newer. Update the plugin first.` : `Version ${u.info.latest} is available.`;
         if (!u.needsPlugin) button = u.canSelfUpdate
-            ? <button type="button" className="vc-captions-btn small primary" onClick={() => void run("install-update")}>Update</button>
-            : <button type="button" className="vc-captions-btn small" onClick={() => void run("open-releases")}>Download</button>;
+            ? <Btn variant="primary" onClick={() => void run("install-update")}>Update</Btn>
+            : <Btn onClick={() => void run("open-releases")}>Download</Btn>;
     } else if (!u?.info) status = "";
     return (
         <>
@@ -273,6 +272,10 @@ function diagnostics() {
     ].join("\n");
 }
 
+/** A settings section's title, as in Discord's settings. */
+const Section = ({ children, sub }: { children: ReactNode; sub?: boolean; }) =>
+    <Heading tag={sub ? "h5" : "h3"} className={sub ? "vc-captions-subhead" : "vc-captions-section"}>{children}</Heading>;
+
 /** The whole settings screen, in VoiceCaptions' plugin settings. */
 export function AppSettingsPanel() {
     const app = useApp();
@@ -281,50 +284,61 @@ export function AppSettingsPanel() {
     const speech = app.models.filter(m => m.kind === "speech");
     return (
         <div className="vc-captions-settings">
+            <DiscordTooltips />
             <AppStatus />
 
-            <h3>Speech recognition</h3>
-            <div className="vc-captions-seg" role="radiogroup" aria-label="Speech recognition">
-                {(["local", "deepgram"] as const).map(e => (
-                    <button key={e} type="button" role="radio" aria-checked={s.engine === e} className={s.engine === e ? "on" : ""} onClick={() => void save({ engine: e })}>
-                        {e === "local" ? "This PC" : "Deepgram"}
-                    </button>
-                ))}
-            </div>
+            <Section>Speech recognition</Section>
+            <RadioCards
+                label="Speech recognition"
+                value={s.engine}
+                onChange={e => void save({ engine: e })}
+                options={[
+                    { value: "local", name: "This PC", description: "Free and private: speech never leaves your PC." },
+                    { value: "deepgram", name: "Deepgram", description: "More accurate and many languages. People's voices are sent to Deepgram's servers; tell people in the call." },
+                ]}
+            />
             {s.engine === "local"
                 ? <>
-                    <p className="vc-captions-note">Free and private: speech never leaves your PC.</p>
-                    {speech.map(m => <ModelRow key={m.id} m={m} selected={s.model === m.id} />)}
+                    <Section sub>Model</Section>
+                    <RadioCards
+                        label="Speech model"
+                        value={s.model}
+                        onChange={id => void save({ model: id })}
+                        options={speech.map(m => ({
+                            value: m.id,
+                            name: m.name,
+                            description: <>{m.description}{m.download?.error && <span className="vc-captions-err"> Download failed: {m.download.error}</span>}</>,
+                            disabled: !m.installed,
+                            after: <ModelActions m={m} />,
+                        }))}
+                    />
                     <Toggle label="Punctuation" note="Adds capitals, commas and full stops (31 MB extra download)." checked={s.punctuation !== false} onChange={v => void save({ punctuation: v })} />
                     <ExtraDownload kind="punctuation" />
                     <Toggle label="Accurate finals" note="NVIDIA Parakeet transcribes each finished sentence again: more accurate, a 488 MB download, and more work for the CPU." checked={!!s.accurateFinals} onChange={v => void save({ accurateFinals: v })} />
                     <ExtraDownload kind="refine" />
                 </>
-                : <>
-                    <p className="vc-captions-note">More accurate and many languages. People's voices are sent to Deepgram's servers; tell people in the call.</p>
-                    <DeepgramKey />
-                </>}
+                : <DeepgramKey />}
 
-            <h3>Recap</h3>
-            <p className="vc-captions-note">Recap writes a few short points about what you missed: click Recap on the "new messages" bar, or select some lines and click Recap. It uses a free cloud model, so the lines you recap are sent to the service you choose.</p>
+            <Section>Recap</Section>
+            <Paragraph size="sm" className="vc-captions-note">Recap writes a few short points about what you missed: click Recap on the "new messages" bar, or select some lines and click Recap. It uses a free cloud model, so the lines you recap are sent to the service you choose.</Paragraph>
             <RecapService />
 
-            <h3>Recording voice</h3>
+            <Section>Recording voice</Section>
             <RecordingVoice />
 
-            <h3>Sessions</h3>
+            <Section>Sessions</Section>
             <Toggle label="Save sessions" note="Keeps each call's transcript on this PC, for the History tab." checked={s.saveSessions} onChange={v => void save({ saveSessions: v })} />
             <div className="vc-captions-actions">
-                <button type="button" className="vc-captions-btn small" onClick={() => void openFolder("sessions").catch(e => showToast({ text: e.message, variant: "critical" }))}>Open sessions folder</button>
+                <Btn onClick={() => void openFolder("sessions").catch(e => showToast({ text: e.message, variant: "critical" }))}>Open sessions folder</Btn>
             </div>
 
-            <h3>App</h3>
+            <Section>App</Section>
             <Toggle label="Captions on when the app starts" checked={s.autoStart} onChange={v => void save({ autoStart: v })} />
             <UpdateRow />
             <div className="vc-captions-actions">
-                <button type="button" className="vc-captions-btn small" onClick={() => actions.testMic()}>Test microphone</button>
-                <button type="button" className="vc-captions-btn small" onClick={() => void openFolder("logs").catch(e => showToast({ text: e.message, variant: "critical" }))}>Open log folder</button>
-                <button type="button" className="vc-captions-btn small" onClick={() => void copyToClipboard(diagnostics()).then(() => showToast({ text: "Diagnostics copied", variant: "success" }))}>Copy diagnostics</button>
+                <Btn onClick={() => actions.testMic()}>Test microphone</Btn>
+                <Btn onClick={() => void openFolder("logs").catch(e => showToast({ text: e.message, variant: "critical" }))}>Open log folder</Btn>
+                <Btn onClick={() => void copyToClipboard(diagnostics()).then(() => showToast({ text: "Diagnostics copied", variant: "success" }))}>Copy diagnostics</Btn>
             </div>
         </div>
     );
@@ -338,35 +352,35 @@ export function SetupCard({ onOpenSettings }: { onOpenSettings(): void; }) {
     if (!s) return null;
     if (s.engine === "deepgram" && !s.hasKey) {
         return (
-            <div className="vc-captions-card">
+            <Card className="vc-captions-card">
                 <b>Add a Deepgram API key to start captions.</b>
                 <DeepgramKey />
-                <button type="button" className="vc-captions-btn small" onClick={() => void save({ engine: "local" })}>Use this PC instead</button>
-            </div>
+                <Btn onClick={() => void save({ engine: "local" })}>Use this PC instead</Btn>
+            </Card>
         );
     }
     if (s.engine === "local" && !app.models.some(m => m.kind === "speech" && m.installed)) {
         const m = app.models.find(x => x.id === "standard") ?? app.models.find(x => x.kind === "speech");
         return (
-            <div className="vc-captions-card">
+            <Card className="vc-captions-card">
                 <b>Download a speech model to start captions.</b>
                 <span>Captions are made on your PC, so it needs a model once. {m?.name} is a good choice for most PCs.</span>
                 {m?.download && !m.download.error
                     ? <Progress d={m.download} sizeMB={m.downloadMB} label={`Downloading ${m.name}`} />
                     : <div className="vc-captions-actions">
-                        {m && <button type="button" className="vc-captions-btn primary" onClick={() => void run("download", { id: m.id })}>{m.download?.error ? "Retry" : `Download ${m.name} (${m.downloadMB} MB)`}</button>}
-                        <button type="button" className="vc-captions-btn" onClick={onOpenSettings}>Other options</button>
+                        {m && <Btn variant="primary" size="medium" onClick={() => void run("download", { id: m.id })}>{m.download?.error ? "Retry" : `Download ${m.name} (${m.downloadMB} MB)`}</Btn>}
+                        <Btn size="medium" onClick={onOpenSettings}>Other options</Btn>
                     </div>}
-            </div>
+            </Card>
         );
     }
     if (app.state?.state === "error" && app.state.error) {
         return (
-            <div className="vc-captions-card">
+            <Card className="vc-captions-card">
                 <b>Captions couldn't start.</b>
                 <span>{app.state.error}</span>
-                <div className="vc-captions-actions"><button type="button" className="vc-captions-btn" onClick={onOpenSettings}>Settings</button></div>
-            </div>
+                <div className="vc-captions-actions"><Btn size="medium" onClick={onOpenSettings}>Settings</Btn></div>
+            </Card>
         );
     }
     return null;

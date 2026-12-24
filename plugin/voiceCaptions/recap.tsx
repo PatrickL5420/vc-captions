@@ -10,6 +10,7 @@ import { showToast, useEffect, useLayoutEffect, useRef, useState } from "@webpac
 
 import { ask } from "./appstate";
 import { describeMessage } from "./discordMessage";
+import { thinScroller } from "./discordui";
 import { Icon } from "./icons";
 
 /** What Recap needs of a transcript line. */
@@ -182,7 +183,7 @@ export function RecapCard({ state, onJump, onRetry, onMore, onClose, onMinimize,
     const partial = state.covered > 0 && state.covered < state.total;
     const lastTo = state.parts.at(-1)?.to;
     return (
-        <div className="vc-captions-recap vc-captions-ai" ref={box} role="region" aria-label="Recap" aria-busy={state.status === "loading"}>
+        <div className={`vc-captions-recap vc-captions-ai ${thinScroller()}`} ref={box} role="region" aria-label="Recap" aria-busy={state.status === "loading"}>
             <div className="vc-captions-recap-head">
                 <SparkIcon />
                 <b>Recap</b>

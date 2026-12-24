@@ -11,7 +11,7 @@
 import ErrorBoundary from "@components/ErrorBoundary";
 import { copyToClipboard } from "@utils/clipboard";
 import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { ChannelSectionStore, FluxDispatcher, NavigationRouter, openMediaModal, Parser, ReactDOM, SelectedChannelStore, showToast, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
+import { ChannelSectionStore, ContextMenuApi, FluxDispatcher, IconUtils, Menu, NavigationRouter, openMediaModal, Parser, ReactDOM, SelectedChannelStore, showToast, TextInput, Timestamp, useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
 
 import { ask, openFolder, SearchHit, SessionLine, SessionMeta, useApp } from "./appstate";
@@ -19,6 +19,7 @@ import { SetupCard } from "./appui";
 import { ChatMessage, Presence, presenceText, useCaptions, useTranscript } from "./captions";
 import { markAllRead, setPanelLive, setRowVisible, useReadState } from "./readstate";
 import { channelOf, ChannelMessage, describeMessage, useDiscordMessage } from "./discordMessage";
+import { confirmDelete, DayDivider, DiscordTooltips, openProfile, Spinner, thinScroller } from "./discordui";
 import { Icon } from "./icons";
 import { PLUGIN_VERSION } from "./version";
 import { Clip, clipIn, indexClips, Part, partsFor, play, PlayItem, stopPlayback, useLiveClips, usePlayback } from "./voice";
@@ -193,13 +194,20 @@ function Avatar({ name, avatar }: { name: string; avatar?: string | null; }) {
  * A line as a Discord message: avatar, name and time when it starts a group (a new person, or
  * 5 minutes on), otherwise just the time in the margin on hover. children: what was said.
  */
-function Row({ l, head, focused, heard, mark, tools, children }: {
+function Row({ l, head, focused, heard, mark, tools, children, menu }: {
     l: Line; head: boolean; focused?: boolean; heard?: boolean; mark: string; tools?: ReactNode; children: ReactNode;
+    /** Right-click: the line's menu (not over a chat message's own content: Discord has its own there). */
+    menu?(e: React.MouseEvent): void;
 }) {
+    const onContextMenu = menu && ((e: React.MouseEvent) => {
+        if ((e.target as Element).closest(".vc-captions-chatbox [class*='message_'], .vc-captions-chatbox a, .vc-captions-chatbox img")) return;
+        menu(e);
+    });
+    const profile = l.userId ? () => openProfile(l.userId) : undefined;
     const states = [focused && "vc-captions-msg-focus", heard && "vc-captions-msg-playing"];
     if (!discordStyled()) {
         return (
-            <div data-line-body className={["vc-captions-msg", head && "vc-captions-msg-head", ...states].filter(Boolean).join(" ")}>
+            <div data-line-body onContextMenu={onContextMenu} className={["vc-captions-msg", head && "vc-captions-msg-head", ...states].filter(Boolean).join(" ")}>
                 {tools}
                 {head
                     ? <Avatar name={l.name} avatar={l.avatar} />
@@ -220,6 +228,7 @@ function Row({ l, head, focused, heard, mark, tools, children }: {
         <div
             data-line-body
             role="article"
+            onContextMenu={onContextMenu}
             className={[cls(RowCss, "message"), cls(RowCss, "cozyMessage"), head && cls(RowCss, "groupStart"), d("wrapper"), d("cozy"), d("zalgo"),
                 "vc-captions-drow", head && "vc-captions-drow-head", ...states].filter(Boolean).join(" ")}
         >
@@ -228,21 +237,24 @@ function Row({ l, head, focused, heard, mark, tools, children }: {
                 {head
                     ? (
                         <>
-                            <DiscordAvatar name={l.name} avatar={l.avatar} />
+                            <DiscordAvatar name={l.name} avatar={l.avatar} userId={l.userId} onClick={profile} />
                             <h3 className={d("header")}>
                                 <span className={d("headerText")}>
-                                    <span className={d("username")} style={{ color: l.color ?? undefined }}>{highlight(l.name, mark)}</span>
+                                    <span
+                                        className={`${d("username")}${profile ? ` ${d("clickable")} vc-captions-name-link` : ""}`}
+                                        style={{ color: l.color ?? undefined }}
+                                        role={profile ? "button" : undefined}
+                                        tabIndex={profile ? 0 : undefined}
+                                        onClick={profile}
+                                        onKeyDown={profile && (e => { if (e.key === "Enter") profile(); })}
+                                    >{highlight(l.name, mark)}</span>
                                 </span>
-                                <span className={`${d("timestamp")} ${d("timestampInline")}`}>
-                                    <time dateTime={new Date(l.t).toISOString()} title={fullFmt.format(l.t)}>{calendarLabel(l.t)}</time>
-                                </span>
+                                <Stamp t={l.t} />
                             </h3>
                         </>
                     )
                     : (
-                        <span className={`${d("timestamp")} ${d("timestampVisibleOnHover")} ${d("alt")}`}>
-                            <time dateTime={new Date(l.t).toISOString()} title={fullFmt.format(l.t)}>{timeFmt.format(l.t)}</time>
-                        </span>
+                        <Stamp t={l.t} gutter />
                     )}
                 {children}
             </div>
@@ -250,11 +262,34 @@ function Row({ l, head, focused, heard, mark, tools, children }: {
     );
 }
 
-function DiscordAvatar({ name, avatar }: { name: string; avatar?: string | null; }) {
-    const [failed, setFailed] = useState(false);
-    if (avatar && !failed) return <img className={`${d("avatar")} vc-captions-davatar`} src={avatar} alt="" aria-hidden="true" draggable={false} onError={() => setFailed(true)} />;
+/** Discord's timestamp (its text and its full-date tooltip); the panel's own if Discord renamed it. */
+function Stamp({ t, gutter = false }: { t: number; gutter?: boolean; }) {
+    const own = gutter
+        ? <span className={`${d("timestamp")} ${d("timestampVisibleOnHover")} ${d("alt")}`}><time dateTime={new Date(t).toISOString()} title={fullFmt.format(t)}>{timeFmt.format(t)}</time></span>
+        : <span className={`${d("timestamp")} ${d("timestampInline")}`}><time dateTime={new Date(t).toISOString()} title={fullFmt.format(t)}>{calendarLabel(t)}</time></span>;
+    return (
+        <ErrorBoundary noop fallback={() => own}>
+            {gutter
+                ? <Timestamp timestamp={new Date(t)} cozyAlt isVisibleOnlyOnHover />
+                : <Timestamp timestamp={new Date(t)} />}
+        </ErrorBoundary>
+    );
+}
+
+function DiscordAvatar({ name, avatar, userId, onClick }: { name: string; avatar?: string | null; userId?: string; onClick?(): void; }) {
+    // Their picture; failing that Discord's default avatar for them (as in chat); then initials.
+    const [failed, setFailed] = useState<string[]>([]);
+    const src = [avatar, defaultAvatar(userId)].find((u): u is string => !!u && !failed.includes(u));
+    const look = `${d("avatar")}${onClick ? ` ${d("clickable")}` : ""} vc-captions-davatar`;
+    if (src) return <img className={look} src={src} alt="" aria-hidden="true" draggable={false} onClick={onClick} onError={() => setFailed(f => [...f, src])} />;
     const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join("").toUpperCase() || "?";
-    return <div className={`${d("avatar")} vc-captions-davatar vc-captions-initials`} aria-hidden="true">{initials}</div>;
+    return <div className={`${look} vc-captions-initials`} aria-hidden="true" onClick={onClick}>{initials}</div>;
+}
+
+/** Discord's default avatar for someone (the coloured Discord logo), or null. */
+function defaultAvatar(userId?: string | null) {
+    if (!userId || !/^\d{15,22}$/.test(userId)) return null;
+    try { return IconUtils.getDefaultAvatarURL(userId) ?? null; } catch { return null; }
 }
 
 /** Said text, styled as a Discord message's. */
@@ -380,9 +415,9 @@ function jumpTo(m: ChatMessage) {
  * avatar and name. Until Discord's copy arrives, or if it can't (deleted, no access any more),
  * or while searching (to highlight matches), the saved copy is shown instead.
  */
-function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef }: {
+function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef, menu }: {
     l: Line; m: ChatMessage; head: boolean; focused: boolean; divider: boolean; newDay: boolean; mark: string;
-    focusRef?: { current: HTMLDivElement | null; };
+    focusRef?: { current: HTMLDivElement | null; }; menu?(e: React.MouseEvent): void;
 }) {
     const ref = useRef<HTMLDivElement | null>(null);
     const message = useDiscordMessage(m.channelId, m.id, ref);
@@ -390,9 +425,9 @@ function ChatLine({ l, m, head, focused, divider, newDay, mark, focusRef }: {
     const discord = !!message && !!channel && !mark;
     return (
         <div ref={el => { ref.current = el; if (focusRef) focusRef.current = el; }} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
-            {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+            {newDay && <DayDivider>{dayLabel(l.t)}</DayDivider>}
             {divider && <NewDivider />}
-            <Row l={l} head={head} focused={focused} mark={mark}>
+            <Row l={l} head={head} focused={focused} mark={mark} menu={menu}>
                 <div className="vc-captions-chatbox">
                     <button type="button" className="vc-captions-chatbox-head" onClick={() => jumpTo(m)} title="Go to this message">
                         <ChannelIcon /><span>{m.channelName}</span><span className="vc-captions-chatbox-jump">Jump</span>
@@ -463,7 +498,7 @@ function SavedMessage({ m, query }: { m: ChatMessage; query: string; }) {
 /** Lines as chat messages: one header per person per 5 minutes, like Discord. query: the
  * lines are filtered by it (each gets a header); mark: highlighted without filtering.
  * focusKey: the line to show and scroll to. */
-function Messages({ lines, query = "", mark = "", focus = null, focusKey = null, dividerKey = null, clips }: { lines: Line[]; query?: string; mark?: string; focus?: number | null; focusKey?: Line["key"] | null; dividerKey?: string | number | null; clips?: Clip[]; }) {
+function Messages({ lines, query = "", mark = "", focus = null, focusKey = null, dividerKey = null, clips, onRecapFrom }: { lines: Line[]; query?: string; mark?: string; focus?: number | null; focusKey?: Line["key"] | null; dividerKey?: string | number | null; clips?: Clip[]; onRecapFrom?(lines: Line[]): void; }) {
     const focusRef = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => { focusRef.current?.scrollIntoView({ block: "center" }); }, [focus, focusKey, lines.length > 0]);
     const marked = query || mark;
@@ -515,6 +550,21 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
         items.sort((a, b) => a.clip.start - b.clip.start);
         void play(items).catch(failed);
     };
+    // Right-click on a line: Discord's own menu.
+    const lineMenu = (e: React.MouseEvent, l: Line, i: number) => {
+        const clip = partOf.get(l.key)?.clip;
+        ContextMenuApi.openContextMenu(e, () => (
+            <Menu.Menu navId="vc-captions-line" onClose={() => FluxDispatcher.dispatch({ type: "CONTEXT_MENU_CLOSE" })} aria-label="Caption line">
+                <Menu.MenuItem id="vc-captions-copy-line" label="Copy Text" action={() => void copyToClipboard(asText([l])).then(() => showToast({ text: "Copied", variant: "success" }))} />
+                {clip && <Menu.MenuItem id="vc-captions-play-line" label="Play" action={() => playLine(l)} />}
+                {clip && <Menu.MenuItem id="vc-captions-play-from" label="Play From Here" action={() => playFrom(i)} />}
+                {onRecapFrom && <Menu.MenuItem id="vc-captions-recap-from" label="Recap From Here" action={() => onRecapFrom(lines.slice(i))} />}
+                {l.message && <Menu.MenuItem id="vc-captions-jump" label="Go To Message" action={() => jumpTo(l.message!)} />}
+                {l.userId && /^\d{15,22}$/.test(l.userId) && <Menu.MenuSeparator />}
+                {l.userId && /^\d{15,22}$/.test(l.userId) && <Menu.MenuItem id="vc-captions-profile" label="Profile" action={() => openProfile(l.userId)} />}
+            </Menu.Menu>
+        ));
+    };
     let prevDay = "";
     return (
         <>
@@ -527,7 +577,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                 if (l.event) {
                     return (
                         <div key={l.key}>
-                            {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                            {newDay && <DayDivider>{dayLabel(l.t)}</DayDivider>}
                             <WavyDivider event={l.event} t={l.t} />
                         </div>
                     );
@@ -536,7 +586,7 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                 if (l.presence) {
                     return (
                         <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
-                            {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                            {newDay && <DayDivider>{dayLabel(l.t)}</DayDivider>}
                             {divider && <NewDivider />}
                             <PresenceLine l={l} mark={marked} focused={focused} />
                         </div>
@@ -547,16 +597,16 @@ function Messages({ lines, query = "", mark = "", focus = null, focusKey = null,
                 if (l.message) {
                     return (
                         <ChatLine key={l.key} l={l} m={l.message} head={head} focused={focused} divider={divider} newDay={newDay} mark={marked}
-                            focusRef={focused ? focusRef : undefined} />
+                            focusRef={focused ? focusRef : undefined} menu={e => lineMenu(e, l, i)} />
                     );
                 }
                 const clip = partOf.get(l.key)?.clip ?? null;
                 const heard = !!clip && !!playing && (playing.key != null ? playing.key === l.key : playing.clip.file === clip.file);
                 return (
                     <div key={l.key} ref={focused ? focusRef : undefined} data-line-id={l.key} className={divider ? "vc-captions-first-new" : undefined}>
-                        {newDay && <div className="vc-captions-day"><span>{dayLabel(l.t)}</span></div>}
+                        {newDay && <DayDivider>{dayLabel(l.t)}</DayDivider>}
                         {divider && <NewDivider />}
-                        <Row l={l} head={head} focused={focused} heard={heard} mark={marked} tools={clip && (
+                        <Row l={l} head={head} focused={focused} heard={heard} mark={marked} menu={e => lineMenu(e, l, i)} tools={clip && (
                             <div className="vc-captions-msg-tools">
                                 {heard
                                     ? <button type="button" className="vc-captions-icon-btn" title="Stop" aria-label="Stop playing" onClick={stopPlayback}><Icon name="stop" /></button>
@@ -713,7 +763,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
         <>
             <div className="vc-captions-panel-search">
                 <Icon name="search" className="vc-captions-search-icon" />
-                <input type="search" placeholder="Search" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search this call" />
+                <TextInput type="search" clearable placeholder="Search" value={query} onChange={v => setQuery(v)} aria-label="Search this call" />
             </div>
             <div className="vc-captions-live">
             {barShown && <NewMessagesBar count={read.unread.length} since={read.unread[0].t} onJump={jump} onRecap={catchUp} />}
@@ -722,7 +772,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                     <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
                 </div>
             )}
-            <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={e => { scroll.onScroll(e); if (e.currentTarget.scrollTop < 80) showEarlier(); }}>
+            <div className={`vc-captions-panel-scroller ${thinScroller()}`} ref={scroll.ref} onScroll={e => { scroll.onScroll(e); if (e.currentTarget.scrollTop < 80) showEarlier(); }}>
                 {/* Inside the transcript, so the line box scrolls with its lines. */}
                 <SelectionRecap scroller={scroll.ref} lines={drawn} format={l => asText(l as Line[])} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
@@ -732,7 +782,7 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                     </div>
                 )}
                 {!!all.length && q && !shown.length && <div className="vc-captions-panel-empty">Nothing matches “{query.trim()}”.</div>}
-                <Messages lines={drawn} query={q} dividerKey={q ? null : read.divider} clips={liveClips} />
+                <Messages lines={drawn} query={q} dividerKey={q ? null : read.divider} clips={liveClips} onRecapFrom={ls => recap.start(ls, "from the line you picked")} />
                 {!q && <LiveSpeaking empty={!all.length} onGrow={scroll.keep} />}
             </div>
             </div>
@@ -745,7 +795,8 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
     const [lines, setLines] = useState<Line[] | null>(null);
     const [clips, setClips] = useState<Clip[]>([]);
     const scroller = useRef<HTMLDivElement>(null);
-    const deleteAudio = () => {
+    const deleteAudio = () => confirmDelete("Delete this call's recordings?", "Its captions stay. The recorded voice can't be played back after this.", deleteAudioNow);
+    const deleteAudioNow = () => {
         stopPlayback();
         void ask("delete-audio", { id: meta.id }).then(() => { setClips([]); showToast({ text: "Deleted this call's recordings", variant: "success" }); }, e => showToast({ text: e.message, variant: "critical" }));
     };
@@ -765,7 +816,8 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
         savedJson.current = json;
         void ask("save-recap", { id: meta.id, recap: keep }).catch(e => showToast({ text: `Couldn't save the recap: ${e instanceof Error ? e.message : e}`, variant: "critical" }));
     }, [recap.state]);
-    const deleteRecap = () => {
+    const deleteRecap = () => confirmDelete("Delete this recap?", "You can write a new one any time with Recap.", deleteRecapNow);
+    const deleteRecapNow = () => {
         recap.close();
         savedJson.current = "";
         void ask("delete-recap", { id: meta.id }).catch(() => { });
@@ -833,18 +885,18 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
     return (
         <>
             <div className="vc-captions-session-head">
-                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" onClick={onBack} title="All calls" aria-label="Back to all calls"><Icon name="back" size={20} /></button>
+                <HeaderIcon tooltip="All calls" label="Back to all calls" onClick={onBack} icon={() => <Icon name="back" size={20} />} />
                 <div className="vc-captions-row-text">
                     <span>{meta.title}</span>
                     <small>{dayFmt.format(meta.start)}, {timeFmt.format(meta.start)} · {duration(end - meta.start)} · {meta.lines} lines</small>
                 </div>
-                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Recap: every topic in this call" aria-label="Recap this call" disabled={!lines?.length} onClick={wholeCall}><Icon name="sparkles" size={20} /></button>
-                <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg" title="Open this call's folder" aria-label="Open this call's folder" onClick={() => void openFolder("session", meta.id).catch(e => showToast({ text: e.message, variant: "critical" }))}><Icon name="folder" size={20} /></button>
-                {clips.length > 0 && <button type="button" className="vc-captions-icon-btn vc-captions-icon-lg vc-captions-icon-danger" title="Delete this call's recordings (its captions stay)" aria-label="Delete this call's recordings" onClick={deleteAudio}><Icon name="trash" size={20} /></button>}
+                <HeaderIcon tooltip="Recap: every topic in this call" label="Recap this call" className="vc-captions-header-recap" onClick={() => { if (lines?.length) wholeCall(); }} icon={() => <Icon name="sparkles" size={20} />} />
+                <HeaderIcon tooltip="Open this call's folder" label="Open this call's folder" onClick={() => void openFolder("session", meta.id).catch(e => showToast({ text: e.message, variant: "critical" }))} icon={() => <Icon name="folder" size={20} />} />
+                {clips.length > 0 && <HeaderIcon tooltip="Delete this call's recordings (its captions stay)" label="Delete this call's recordings" className="vc-captions-header-danger" onClick={deleteAudio} icon={() => <Icon name="trash" size={20} />} />}
             </div>
             <div className="vc-captions-panel-search vc-captions-find">
                 <Icon name="search" className="vc-captions-search-icon" />
-                <input type="search" placeholder="Search" value={find} onChange={e => setFind(e.currentTarget.value)} onKeyDown={onFindKey} aria-label="Find in this call" />
+                <TextInput type="search" clearable placeholder="Search" value={find} onChange={v => setFind(v)} onKeyDown={onFindKey} aria-label="Find in this call" />
                 {f && <span className="vc-captions-find-count" aria-live="polite">{matches.length ? `${Math.min(current, matches.length - 1) + 1} of ${matches.length}` : "No matches"}</span>}
                 <button type="button" className="vc-captions-icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!matches.length} onClick={() => step(-1)}>
                     <Icon name="chevronUp" />
@@ -869,12 +921,12 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                                     onMinimize={() => setMinimized(true)} onDelete={deleteRecap} onOpenSettings={onOpenSettings} />}
                         </div>
                     )}
-                <div className="vc-captions-panel-scroller" ref={scroller}>
+                <div className={`vc-captions-panel-scroller ${thinScroller()}`} ref={scroller}>
                     {lines && <SelectionRecap scroller={scroller} lines={lines} format={l => asText(l as Line[])} onRecap={sel => picked.start(sel, `${sel.length} selected line${sel.length === 1 ? "" : "s"}`)} />}
                     {error && <div className="vc-captions-panel-empty">{error}</div>}
-                    {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
+                    {!lines && !error && <div className="vc-captions-panel-empty"><Spinner label="Loading the call" /></div>}
                     {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
-                    {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} clips={clips} />}
+                    {lines && <Messages lines={lines} mark={f} focus={f ? null : focus} focusKey={f ? focusKey : null} dividerKey={divider} clips={clips} onRecapFrom={ls => picked.start(ls, "from the line you picked")} />}
                 </div>
             </div>
         </>
@@ -899,7 +951,7 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
     }, [q]);
 
     if (!app.authed) {
-        return <div className="vc-captions-panel-scroller"><div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div></div>;
+        return <div className={`vc-captions-panel-scroller ${thinScroller()}`}><div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div></div>;
     }
     if (opened) return <SessionView meta={opened.meta} focus={opened.focus} query={opened.query} onBack={() => setOpened(null)} setCopy={setCopy} onOpenSettings={onOpenSettings} />;
 
@@ -910,9 +962,9 @@ function HistoryTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCo
         <>
             <div className="vc-captions-panel-search">
                 <Icon name="search" className="vc-captions-search-icon" />
-                <input type="search" placeholder="Search" value={query} onChange={e => setQuery(e.currentTarget.value)} aria-label="Search all calls" />
+                <TextInput type="search" clearable placeholder="Search" value={query} onChange={v => setQuery(v)} aria-label="Search all calls" />
             </div>
-            <div className="vc-captions-panel-scroller">
+            <div className={`vc-captions-panel-scroller ${thinScroller()}`}>
                 {q
                     ? <>
                         {hits === null && <div className="vc-captions-panel-empty">Searching…</div>}
@@ -974,19 +1026,20 @@ function TranscriptPanel({ onOpenSettings }: { onOpenSettings(): void; }) {
 
     return (
         <aside className="vc-captions-panel" aria-label="Captions">
+            <DiscordTooltips />
             <header className="vc-captions-panel-head">
+                {/* Discord's own title-bar icon buttons (with its tooltips), like the Captions button. */}
                 <div className="vc-captions-tabs" role="tablist">
                     {(["live", "history"] as const).map(t => (
-                        <button key={t} type="button" role="tab" aria-selected={current === t} className={current === t ? "on" : ""} onClick={() => setTab(t)}
-                            title={t === "live" ? "Live: this call" : "History: saved calls"} aria-label={t === "live" ? "Live" : "History"}>
-                            <Icon name={t === "live" ? "captions" : "clock"} size={20} />
-                        </button>
+                        <HeaderIcon key={t} role="tab" selected={current === t} onClick={() => setTab(t)}
+                            tooltip={t === "live" ? "Live: this call" : "History: saved calls"} label={t === "live" ? "Live" : "History"}
+                            icon={() => <Icon name={t === "live" ? "captions" : "clock"} size={20} />} />
                     ))}
                 </div>
                 <div className="vc-captions-panel-actions">
-                    <button type="button" className="vc-captions-panel-icon" onClick={() => copyLines && copy(copyLines)} disabled={!copyLines} title="Copy transcript" aria-label="Copy transcript"><Icon name="copy" size={18} /></button>
-                    <button type="button" className="vc-captions-panel-icon" onClick={onOpenSettings} aria-label="VoiceCaptions settings" title="Settings"><GearIcon /></button>
-                    <button type="button" className="vc-captions-panel-icon" onClick={() => setPanelOpen(false)} aria-label="Close" title="Close"><CloseIcon /></button>
+                    <HeaderIcon tooltip="Copy transcript" label="Copy transcript" onClick={() => copyLines ? copy(copyLines) : showToast({ text: "Nothing to copy yet" })} icon={() => <Icon name="copy" size={20} />} />
+                    <HeaderIcon tooltip="Settings" label="VoiceCaptions settings" onClick={onOpenSettings} icon={GearIcon} />
+                    <HeaderIcon tooltip="Close" label="Close" onClick={() => setPanelOpen(false)} icon={CloseIcon} />
                 </div>
             </header>
             {current === "live"
@@ -1032,6 +1085,11 @@ function PanelError({ message, stack }: { message: string; stack: string; }) {
             </div>
         </aside>
     );
+}
+
+/** Discord's title-bar icon button (its look, hover, selected state and tooltip). */
+function HeaderIcon({ tooltip, label, icon, onClick, selected, role, className }: { tooltip: string; label: string; icon: React.ComponentType; onClick(): void; selected?: boolean; role?: string; className?: string; }) {
+    return <HeaderBarIcon className={`vc-captions-hicon${className ? ` ${className}` : ""}`} tooltip={tooltip} aria-label={label} icon={icon} onClick={onClick} selected={selected} role={role} aria-selected={role === "tab" ? !!selected : undefined} />;
 }
 
 /** The title bar button ("Captions"): opens and closes the panel. */
