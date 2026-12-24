@@ -1573,39 +1573,6 @@ button.vc-captions-recap-point:hover {
     background: transparent;
 }
 
-/* ...and the lines sit in one glowing box instead. */
-.vc-captions-linebox-clip {
-    position: fixed;
-    z-index: 4;
-    overflow: hidden;
-    pointer-events: none;
-}
-
-.vc-captions-linebox {
-    position: absolute;
-    left: 6px;
-    right: 10px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, rgb(66 133 244 / 9%), rgb(155 114 203 / 7%) 50%, rgb(217 101 112 / 8%));
-    box-shadow: 0 0 24px -6px rgb(155 114 203 / 45%), inset 0 0 18px -10px rgb(66 133 244 / 50%);
-    animation: vc-ai-in 0.18s ease-out;
-    transition: top 0.08s ease, height 0.08s ease;
-}
-
-.vc-captions-linebox::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    padding: 1.5px;
-    border-radius: inherit;
-    background: conic-gradient(from var(--vc-ai-angle), #4285f4, #9b72cb, #d96570, #9b72cb, #4285f4);
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    opacity: 0.85;
-    animation: vc-ai-turn 8s linear infinite;
-}
-
 .vc-captions-linebox-recap {
     position: absolute;
     right: 18px;
@@ -1811,9 +1778,6 @@ button.vc-captions-recap-point:hover {
 }
 
 /* An open recap sits above the line box it came from. */
-.vc-captions-linebox-clip {
-    z-index: 2;
-}
 
 .vc-captions-recap-float {
     z-index: 5;
@@ -1827,16 +1791,6 @@ button.vc-captions-recap-point:hover {
 }
 
 /* Copy and Recap at the box's bottom right. */
-.vc-captions-linebox-tools {
-    position: absolute;
-    right: 18px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    transform: translateY(-50%);
-    pointer-events: auto;
-    animation: vc-ai-in 0.18s ease-out;
-}
 
 .vc-captions-linebox-tools .vc-captions-linebox-recap {
     position: static;
@@ -1870,4 +1824,82 @@ button.vc-captions-recap-point:hover {
 .vc-captions-linebox-copy svg {
     width: 16px;
     height: 16px;
+}
+
+/* ---- The whole-line box (2.16.2): inside the transcript, so it scrolls with its lines. ---- */
+.vc-captions-panel-scroller {
+    position: relative;
+}
+
+.vc-captions-linebox {
+    position: absolute;
+    z-index: 2;
+    left: 6px;
+    right: 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    border-radius: 10px;
+    background: rgb(255 255 255 / 3.5%);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 30%), 0 0 18px -8px rgb(255 255 255 / 25%);
+    pointer-events: none;
+    animation: vc-ai-in 0.15s ease-out;
+    transition: background 0.3s ease, box-shadow 0.3s ease;
+}
+
+/* Rainbow only while Recap is hovered: the edge, a soft colour glow and tint. */
+.vc-captions-linebox::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    padding: 1.5px;
+    border-radius: 11px;
+    background: conic-gradient(from var(--vc-ai-angle), #4285f4, #9b72cb, #d96570, #9b72cb, #4285f4);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    animation: vc-ai-turn 6s linear infinite paused;
+}
+
+.vc-captions-linebox:has(.vc-captions-linebox-recap:hover) {
+    background: linear-gradient(135deg, rgb(66 133 244 / 8%), rgb(155 114 203 / 6%) 50%, rgb(217 101 112 / 7%));
+    box-shadow: 0 0 0 1px transparent, 0 0 26px -6px rgb(155 114 203 / 50%);
+}
+
+.vc-captions-linebox:has(.vc-captions-linebox-recap:hover)::before {
+    opacity: 1;
+    animation-play-state: running;
+}
+
+.theme-light .vc-captions-linebox {
+    background: rgb(0 0 0 / 3%);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 25%);
+}
+
+/* Copy and Recap: the box's bottom right, sticking to the visible edge of a tall box. */
+.vc-captions-linebox-tools {
+    position: sticky;
+    bottom: 10px;
+    z-index: 1;
+    display: flex;
+    align-self: flex-end;
+    align-items: center;
+    gap: 6px;
+    margin: 0 8px;
+    transform: translateY(50%);
+    pointer-events: auto;
+    animation: vc-ai-in 0.18s ease-out;
+}
+
+.vc-captions-linebox-tools .vc-captions-linebox-recap {
+    position: static;
+    transform: none;
+}
+
+/* The recap card's scrollbar: thin, like the transcript's and Discord's own. */
+.vc-captions-recap {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thin-thumb, rgb(255 255 255 / 15%)) var(--scrollbar-thin-track, transparent);
 }

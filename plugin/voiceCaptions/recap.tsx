@@ -304,7 +304,9 @@ export function SelectionRecap({ scroller, lines, onRecap, format }: {
     // One line: where its Recap button goes. Several: the lines, and the box drawn around them.
     const [spot, setSpot] = useState<{ x: number; y: number; at: number; } | null>(null);
     const [range, setRange] = useState<{ from: number; to: number; } | null>(null);
-    const [box, setBox] = useState<{ left: number; top: number; width: number; height: number; boxTop: number; boxHeight: number; } | null>(null);
+    // The box's place in the transcript's content (it's inside the scroller, so it scrolls with
+    // the lines by itself: nothing to work out while scrolling).
+    const [box, setBox] = useState<{ top: number; height: number; } | null>(null);
     // These lines' recap was asked for: the box stays (showing what it covers), Recap goes.
     const [recapped, setRecapped] = useState(false);
     useEffect(() => setRecapped(false), [range?.from, range?.to]);
@@ -319,13 +321,13 @@ export function SelectionRecap({ scroller, lines, onRecap, format }: {
         const r = rangeRef.current, root = scroller.current;
         if (!r || !root) { setBox(null); return; }
         const body = (i: number) => { const row = rowOf(linesRef.current[i]?.key); return row?.querySelector<HTMLElement>("[data-line-body]") ?? row; };
-        const clip = root.getBoundingClientRect();
+        const area = root.getBoundingClientRect();
         const first = body(r.from)?.getBoundingClientRect(), last = body(r.to)?.getBoundingClientRect();
-        // A line that isn't drawn (scrolled out of the drawn part) stretches the box off the edge.
-        const top = first ? first.top : clip.top - 4000;
-        const bottom = last ? last.bottom : clip.bottom + 4000;
-        const next = { left: clip.left, top: clip.top, width: clip.width, height: clip.height, boxTop: Math.round(top - clip.top - 3), boxHeight: Math.round(bottom - top + 6) };
-        setBox(b => b && b.left === next.left && b.top === next.top && b.width === next.width && b.height === next.height && b.boxTop === next.boxTop && b.boxHeight === next.boxHeight ? b : next);
+        // In content coordinates. A line that isn't drawn stretches the box to the content's edge.
+        const top = first ? first.top - area.top + root.scrollTop - 3 : 0;
+        const bottom = last ? last.bottom - area.top + root.scrollTop + 3 : root.scrollHeight;
+        const next = { top: Math.round(top), height: Math.round(bottom - top) };
+        setBox(b => b && b.top === next.top && b.height === next.height ? b : next);
     };
     useLayoutEffect(measure, [range, lines]);
 
@@ -449,7 +451,11 @@ export function SelectionRecap({ scroller, lines, onRecap, format }: {
             e.preventDefault();
             e.clipboardData?.setData("text/plain", formatRef.current(linesRef.current.slice(r.from, r.to + 1)));
         };
-        const onScroll = () => { measure(); soon(); };
+        const onScroll = () => soon();
+        // Lines changing height (a picture loading, the window resizing) move the box.
+        const resized = new ResizeObserver(() => measure());
+        const content = root();
+        if (content) for (const child of content.children) resized.observe(child);
         document.addEventListener("mousedown", down, true);
         document.addEventListener("mousemove", move, true);
         document.addEventListener("mouseup", up, true);
@@ -471,6 +477,7 @@ export function SelectionRecap({ scroller, lines, onRecap, format }: {
             document.removeEventListener("copy", copy);
             window.removeEventListener("resize", onScroll);
             el?.removeEventListener("scroll", onScroll);
+            resized.disconnect();
         };
     }, []);
     const formatRef = useRef(format);
@@ -479,12 +486,11 @@ export function SelectionRecap({ scroller, lines, onRecap, format }: {
     if (range && box) {
         const picked = lines.slice(range.from, range.to + 1);
         const said = picked.filter(l => spoken(l) || !!l.message).length;
-        // Copy and Recap at the box's bottom right, kept in view while the box runs off screen.
-        const toolsTop = Math.min(Math.max(box.boxTop + box.boxHeight, 44), box.height - 6);
+        // Copy and Recap at the box's bottom right; when the box is taller than the view they
+        // stick to its visible edge.
         return (
-            <div className="vc-captions-linebox-clip" style={{ left: box.left, top: box.top, width: box.width, height: box.height }}>
-                <div className="vc-captions-linebox" style={{ top: box.boxTop, height: box.boxHeight }} />
-                <div className="vc-captions-linebox-tools" style={{ top: toolsTop }} onMouseDown={e => e.preventDefault()}>
+            <div className="vc-captions-linebox" style={{ top: box.top, height: box.height }}>
+                <div className="vc-captions-linebox-tools" onMouseDown={e => e.preventDefault()}>
                     <button
                         type="button"
                         className="vc-captions-linebox-copy"

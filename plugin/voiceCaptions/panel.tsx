@@ -722,8 +722,9 @@ function LiveTab({ onOpenSettings, setCopy }: { onOpenSettings(): void; setCopy(
                     <RecapCard state={recap.state} onJump={k => jumpToLine(scroll.ref.current, k)} onRetry={recap.retry} onMore={recap.more} onClose={recap.close} onOpenSettings={onOpenSettings} />
                 </div>
             )}
-            <SelectionRecap scroller={scroll.ref} lines={drawn} format={l => asText(l as Line[])} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
             <div className="vc-captions-panel-scroller" ref={scroll.ref} onScroll={e => { scroll.onScroll(e); if (e.currentTarget.scrollTop < 80) showEarlier(); }}>
+                {/* Inside the transcript, so the line box scrolls with its lines. */}
+                <SelectionRecap scroller={scroll.ref} lines={drawn} format={l => asText(l as Line[])} onRecap={lines => recap.start(lines, `${lines.length} selected line${lines.length === 1 ? "" : "s"}`)} />
                 <div className="vc-captions-panel-pad"><SetupCard onOpenSettings={onOpenSettings} /></div>
                 {from > 0 && (
                     <div className="vc-captions-earlier">
@@ -868,8 +869,8 @@ function SessionView({ meta, focus, query = "", onBack, setCopy, onOpenSettings 
                                     onMinimize={() => setMinimized(true)} onDelete={deleteRecap} onOpenSettings={onOpenSettings} />}
                         </div>
                     )}
-                {lines && <SelectionRecap scroller={scroller} lines={lines} format={l => asText(l as Line[])} onRecap={sel => picked.start(sel, `${sel.length} selected line${sel.length === 1 ? "" : "s"}`)} />}
                 <div className="vc-captions-panel-scroller" ref={scroller}>
+                    {lines && <SelectionRecap scroller={scroller} lines={lines} format={l => asText(l as Line[])} onRecap={sel => picked.start(sel, `${sel.length} selected line${sel.length === 1 ? "" : "s"}`)} />}
                     {error && <div className="vc-captions-panel-empty">{error}</div>}
                     {!lines && !error && <div className="vc-captions-panel-empty">Loading…</div>}
                     {lines && !lines.length && <div className="vc-captions-panel-empty">Nothing was said in this call.</div>}
