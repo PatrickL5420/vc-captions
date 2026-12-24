@@ -289,10 +289,11 @@ export function jumpToLine(scroller: HTMLElement | null, key: string | number) {
 
 /**
  * Selecting lines. Within one line it's ordinary text selection, with a Recap button over it.
- * Once a drag crosses into another line it switches to whole lines: the text highlight goes,
- * and every line from the first to the last sits in one glowing box with Recap on its corner.
- * The box stays after the mouse is let go (and while its recap is open): Shift+click extends
- * it, Ctrl+C copies its lines, Esc or a click elsewhere clears it.
+ * Once a drag reaches another line it switches to whole lines, following the mouse (not the text
+ * selection, which skips about in the gaps between messages): text selection is off for the rest
+ * of the drag, and every line from the first to the one under the mouse sits in one glowing box.
+ * The box stays after letting go (and while its recap is open), with Copy and Recap at its
+ * bottom right: Shift+click extends it, Ctrl+C copies its lines, Esc or a click elsewhere clears it.
  */
 export function SelectionRecap({ scroller, lines, onRecap, format }: {
     scroller: { current: HTMLElement | null; };
@@ -301,153 +302,214 @@ export function SelectionRecap({ scroller, lines, onRecap, format }: {
     format(lines: RecapLine[]): string;
 }) {
     // One line: where its Recap button goes. Several: the lines, and the box drawn around them.
-    const [spot, setSpot] = useState<{ x: number; y: number; from: number; to: number; } | null>(null);
+    const [spot, setSpot] = useState<{ x: number; y: number; at: number; } | null>(null);
     const [range, setRange] = useState<{ from: number; to: number; } | null>(null);
-    const [box, setBox] = useState<{ clip: DOMRect; top: number; height: number; } | null>(null);
-    // These lines' recap was asked for: the box stays (showing what it covers), its button goes.
+    const [box, setBox] = useState<{ left: number; top: number; width: number; height: number; boxTop: number; boxHeight: number; } | null>(null);
+    // These lines' recap was asked for: the box stays (showing what it covers), Recap goes.
     const [recapped, setRecapped] = useState(false);
     useEffect(() => setRecapped(false), [range?.from, range?.to]);
     const linesRef = useRef(lines);
     linesRef.current = lines;
     const rangeRef = useRef(range);
     rangeRef.current = range;
-    const formatRef = useRef(format);
-    formatRef.current = format;
 
-    // The box follows its lines as the transcript scrolls or changes.
+    const rowOf = (key: string | number) => scroller.current?.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(String(key))}"]`) ?? null;
+    // The box follows its lines (measured only when they, or the scroll, change).
     const measure = () => {
         const r = rangeRef.current, root = scroller.current;
         if (!r || !root) { setBox(null); return; }
-        const body = (i: number) => {
-            const row = root.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(String(linesRef.current[i]?.key))}"]`);
-            return row?.querySelector<HTMLElement>("[data-line-body]") ?? row;
-        };
+        const body = (i: number) => { const row = rowOf(linesRef.current[i]?.key); return row?.querySelector<HTMLElement>("[data-line-body]") ?? row; };
         const clip = root.getBoundingClientRect();
         const first = body(r.from)?.getBoundingClientRect(), last = body(r.to)?.getBoundingClientRect();
         // A line that isn't drawn (scrolled out of the drawn part) stretches the box off the edge.
         const top = first ? first.top : clip.top - 4000;
         const bottom = last ? last.bottom : clip.bottom + 4000;
-        setBox({ clip, top: top - clip.top - 3, height: bottom - top + 6 });
+        const next = { left: clip.left, top: clip.top, width: clip.width, height: clip.height, boxTop: Math.round(top - clip.top - 3), boxHeight: Math.round(bottom - top + 6) };
+        setBox(b => b && b.left === next.left && b.top === next.top && b.width === next.width && b.height === next.height && b.boxTop === next.boxTop && b.boxHeight === next.boxHeight ? b : next);
     };
     useLayoutEffect(measure, [range, lines]);
 
     useEffect(() => {
-        let dragging = false;
-        let frame = 0;
         const root = () => scroller.current;
-        const rowIndex = (node: Node | null) => {
-            const el = node instanceof Element ? node : node?.parentElement;
-            const row = el?.closest<HTMLElement>("[data-line-id]");
-            if (!row || !root()?.contains(row)) return -1;
-            return linesRef.current.findIndex(l => String(l.key) === row.dataset.lineId);
+        let drag: { start: number; lines: boolean; x: number; y: number; } | null = null;
+        let frame = 0;
+        let scrollFrame = 0;
+        const indexOfRow = (row: Element | null) => {
+            const id = (row as HTMLElement | null)?.dataset?.lineId;
+            return id == null ? -1 : linesRef.current.findIndex(l => String(l.key) === id);
         };
-        const setMode = (lines: boolean) => root()?.classList.toggle("vc-captions-linesel", lines);
-        const place = () => {
+        const rowAt = (target: EventTarget | null) => indexOfRow((target as Element | null)?.closest?.("[data-line-id]") ?? null);
+        // The line under a point: the row there, or (in a gap between rows) the nearest one above.
+        const lineAt = (x: number, y: number) => {
+            const area = root()?.getBoundingClientRect();
+            if (!area) return -1;
+            const cy = Math.min(Math.max(y, area.top + 2), area.bottom - 2);
+            const cx = Math.min(Math.max(x, area.left + 60), area.right - 20);
+            for (let dy = 0; dy <= 40; dy += 4) {
+                const hit = rowAt(document.elementFromPoint(cx, cy - dy));
+                if (hit >= 0) return hit;
+            }
+            return -1;
+        };
+        const setMode = (on: boolean) => root()?.classList.toggle("vc-captions-linesel", on);
+
+        // A single line's text selection: its Recap button (after a drag, or a keyboard selection).
+        const placeSpot = () => {
             frame = 0;
-            measure();
+            if (drag?.lines || rangeRef.current) { setSpot(null); return; }
             const sel = window.getSelection();
             const area = root()?.getBoundingClientRect();
-            if (!sel || sel.isCollapsed || !sel.rangeCount || !area) { setSpot(null); setMode(false); return; }
-            const a = rowIndex(sel.anchorNode), b = rowIndex(sel.focusNode);
-            if (a < 0 || b < 0) { setSpot(null); setMode(false); return; }
+            if (!sel || sel.isCollapsed || !sel.rangeCount || !area || !sel.toString().trim()) { setSpot(null); return; }
+            const a = rowAt(sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement ?? null);
+            const b = rowAt(sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode?.parentElement ?? null);
+            if (a < 0 || b < 0) { setSpot(null); return; }
             if (a !== b) {
-                // Across lines: whole lines.
-                setMode(true);
+                // Across lines by keyboard (Shift+arrows) or a triple-click: whole lines too.
                 setSpot(null);
-                setRange(r => r && r.from === Math.min(a, b) && r.to === Math.max(a, b) ? r : { from: Math.min(a, b), to: Math.max(a, b) });
+                setRange({ from: Math.min(a, b), to: Math.max(a, b) });
+                sel.removeAllRanges();
                 return;
             }
-            setMode(false);
-            if (!dragging) setRange(null);
-            if (!sel.toString().trim()) { setSpot(null); return; }
             const rect = sel.getRangeAt(0).getBoundingClientRect();
             const x = Math.min(Math.max(rect.left + rect.width / 2, area.left + 48), area.right - 48);
             const y = Math.min(Math.max(rect.top, area.top + 36), area.bottom - 4);
-            setSpot(s => s && s.x === x && s.y === y && s.from === a ? s : { x, y, from: a, to: a });
+            setSpot(s => s && s.x === x && s.y === y && s.at === a ? s : { x, y, at: a });
         };
-        const soon = () => { if (!frame) frame = requestAnimationFrame(place); };
-        const keep = (t: EventTarget | null) => !!(t as Element | null)?.closest?.(".vc-captions-selrecap, .vc-captions-linebox-recap, .vc-captions-recap, .vc-captions-recap-float");
+        const soon = () => { if (!frame) frame = requestAnimationFrame(placeSpot); };
+
+        // Dragging near the top or bottom scrolls, as text selection does.
+        const edgeScroll = () => {
+            scrollFrame = 0;
+            const el = root();
+            if (!drag?.lines || !el) return;
+            const area = el.getBoundingClientRect();
+            const step = drag.y < area.top + 32 ? -Math.ceil((area.top + 32 - drag.y) / 3) : drag.y > area.bottom - 32 ? Math.ceil((drag.y - area.bottom + 32) / 3) : 0;
+            if (!step) return;
+            el.scrollTop += step;
+            extend();
+            scrollFrame = requestAnimationFrame(edgeScroll);
+        };
+        const extend = () => {
+            if (!drag) return;
+            const at = lineAt(drag.x, drag.y);
+            if (at < 0) return;
+            const from = Math.min(drag.start, at), to = Math.max(drag.start, at);
+            setRange(r => r && r.from === from && r.to === to ? r : { from, to });
+        };
+
+        const keep = (t: EventTarget | null) => !!(t as Element | null)?.closest?.(".vc-captions-selrecap, .vc-captions-linebox-tools, .vc-captions-recap, .vc-captions-recap-float");
         const down = (e: MouseEvent) => {
-            if (keep(e.target)) return;
+            if (e.button !== 0 || keep(e.target)) return;
             const inside = !!root()?.contains(e.target as Node);
-            // Shift+click: the box reaches to the clicked line.
+            const i = inside ? rowAt(e.target) : -1;
             const r = rangeRef.current;
-            const i = inside ? rowIndex(e.target as Node) : -1;
+            // Shift+click: the box reaches to the clicked line.
             if (e.shiftKey && r && i >= 0) {
                 e.preventDefault();
                 const anchor = i < r.from ? r.to : r.from;
                 setRange({ from: Math.min(anchor, i), to: Math.max(anchor, i) });
                 return;
             }
-            dragging = inside;
             setSpot(null);
             setRange(null);
+            drag = inside && i >= 0 ? { start: i, lines: false, x: e.clientX, y: e.clientY } : null;
+        };
+        const move = (e: MouseEvent) => {
+            if (!drag || !(e.buttons & 1)) return;
+            drag.x = e.clientX;
+            drag.y = e.clientY;
+            if (!drag.lines) {
+                const at = lineAt(e.clientX, e.clientY);
+                if (at < 0 || at === drag.start) return;
+                // Into another line: whole lines from here on.
+                drag.lines = true;
+                setMode(true);
+                window.getSelection()?.removeAllRanges();
+            }
+            extend();
+            if (!scrollFrame) scrollFrame = requestAnimationFrame(edgeScroll);
         };
         const up = () => {
-            if (!dragging) return;
-            dragging = false;
-            // Whole lines picked: the box holds them, so the hidden text selection can go.
-            if (root()?.classList.contains("vc-captions-linesel")) {
-                window.getSelection()?.removeAllRanges();
+            if (!drag) return;
+            const wasLines = drag.lines;
+            drag = null;
+            cancelAnimationFrame(scrollFrame);
+            scrollFrame = 0;
+            if (wasLines) {
                 setMode(false);
-            }
-            soon();
+                window.getSelection()?.removeAllRanges();
+            } else soon();
         };
-        const changed = () => soon();
+        const changed = () => { if (!drag) soon(); };
         const key = (e: KeyboardEvent) => { if (e.key === "Escape" && rangeRef.current) setRange(null); };
         const copy = (e: ClipboardEvent) => {
             const r = rangeRef.current;
             const sel = window.getSelection();
-            if (!r || (sel && !sel.isCollapsed && !root()?.classList.contains("vc-captions-linesel"))) return;
+            if (!r || (sel && !sel.isCollapsed)) return;
             e.preventDefault();
             e.clipboardData?.setData("text/plain", formatRef.current(linesRef.current.slice(r.from, r.to + 1)));
         };
+        const onScroll = () => { measure(); soon(); };
         document.addEventListener("mousedown", down, true);
+        document.addEventListener("mousemove", move, true);
         document.addEventListener("mouseup", up, true);
         document.addEventListener("selectionchange", changed);
         document.addEventListener("keydown", key);
         document.addEventListener("copy", copy);
-        window.addEventListener("resize", soon);
+        window.addEventListener("resize", onScroll);
         const el = root();
-        el?.addEventListener("scroll", soon, { passive: true });
+        el?.addEventListener("scroll", onScroll, { passive: true });
         return () => {
             cancelAnimationFrame(frame);
+            cancelAnimationFrame(scrollFrame);
             setMode(false);
             document.removeEventListener("mousedown", down, true);
+            document.removeEventListener("mousemove", move, true);
             document.removeEventListener("mouseup", up, true);
             document.removeEventListener("selectionchange", changed);
             document.removeEventListener("keydown", key);
             document.removeEventListener("copy", copy);
-            window.removeEventListener("resize", soon);
-            el?.removeEventListener("scroll", soon);
+            window.removeEventListener("resize", onScroll);
+            el?.removeEventListener("scroll", onScroll);
         };
     }, []);
+    const formatRef = useRef(format);
+    formatRef.current = format;
 
     if (range && box) {
         const picked = lines.slice(range.from, range.to + 1);
         const said = picked.filter(l => spoken(l) || !!l.message).length;
-        // The box, clipped to the transcript; Recap on its top corner, kept in view.
-        const btnTop = Math.min(Math.max(box.top, 8), box.clip.height - 40);
+        // Copy and Recap at the box's bottom right, kept in view while the box runs off screen.
+        const toolsTop = Math.min(Math.max(box.boxTop + box.boxHeight, 44), box.height - 6);
         return (
-            <div className="vc-captions-linebox-clip" style={{ left: box.clip.left, top: box.clip.top, width: box.clip.width, height: box.clip.height }}>
-                <div className="vc-captions-linebox" style={{ top: box.top, height: box.height }} />
-                {said > 0 && !recapped && (
+            <div className="vc-captions-linebox-clip" style={{ left: box.left, top: box.top, width: box.width, height: box.height }}>
+                <div className="vc-captions-linebox" style={{ top: box.boxTop, height: box.boxHeight }} />
+                <div className="vc-captions-linebox-tools" style={{ top: toolsTop }} onMouseDown={e => e.preventDefault()}>
                     <button
                         type="button"
-                        className="vc-captions-linebox-recap vc-captions-ai"
-                        style={{ top: btnTop }}
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => { setRecapped(true); onRecap(picked); }}
-                        title="Recap these lines (Ctrl+C copies them, Esc clears)"
+                        className="vc-captions-linebox-copy"
+                        title="Copy these lines (Ctrl+C)"
+                        aria-label={`Copy ${picked.length} line${picked.length === 1 ? "" : "s"}`}
+                        onClick={() => void copyToClipboard(format(picked)).then(() => showToast({ text: `Copied ${picked.length} line${picked.length === 1 ? "" : "s"}`, variant: "success" }))}
                     >
-                        <SparkIcon /><span>Recap {said} line{said === 1 ? "" : "s"}</span>
+                        <Icon name="copy" />
                     </button>
-                )}
+                    {said > 0 && !recapped && (
+                        <button
+                            type="button"
+                            className="vc-captions-linebox-recap vc-captions-ai"
+                            onClick={() => { setRecapped(true); onRecap(picked); }}
+                            title="Recap these lines (Esc clears the selection)"
+                        >
+                            <SparkIcon /><span>Recap {said} line{said === 1 ? "" : "s"}</span>
+                        </button>
+                    )}
+                </div>
             </div>
         );
     }
     if (!spot) return null;
-    const picked = lines.slice(spot.from, spot.to + 1);
+    const picked = lines.slice(spot.at, spot.at + 1);
     if (!picked.some(l => spoken(l) || !!l.message)) return null;
     return (
         <button

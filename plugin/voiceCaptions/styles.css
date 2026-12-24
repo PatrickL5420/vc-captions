@@ -1516,36 +1516,42 @@ button.vc-captions-recap-point:hover {
         0 6px 26px -12px rgb(217 101 112 / 35%),
         var(--shadow-low, 0 2px 6px rgb(0 0 0 / 18%)) !important;
     transition: box-shadow 0.35s ease, transform 0.35s ease;
+    /* The edge turns only while hovered: paused, not removed, so leaving doesn't jump or flash. */
+    animation: vc-ai-turn 6s linear infinite paused;
 }
 
 .vc-captions-ai:hover {
-    animation: vc-ai-turn 6s linear infinite;
+    animation-play-state: running;
     box-shadow:
         0 6px 30px -8px rgb(66 133 244 / 55%),
         0 8px 32px -10px rgb(217 101 112 / 45%),
         var(--shadow-low, 0 2px 6px rgb(0 0 0 / 18%)) !important;
 }
 
+/* The card and banner fade in once; hovering then only runs the edge (the fade isn't replayed). */
 .vc-captions-recap.vc-captions-ai,
 .vc-captions-recap-banner.vc-captions-ai {
-    animation: vc-ai-in 0.25s ease-out;
+    animation: vc-ai-in 0.25s ease-out, vc-ai-turn 6s linear infinite paused;
 }
 
 .vc-captions-recap.vc-captions-ai:hover,
 .vc-captions-recap-banner.vc-captions-ai:hover {
-    animation: vc-ai-turn 6s linear infinite;
+    animation-play-state: running, running;
 }
 
 /* The sparkle reads in the same colours. */
-.vc-captions-ai svg:first-child,
-.vc-captions-recap-head > svg,
+/* Only the sparkle itself: the card's other icons (minimise, again, close) stay as they are. */
+.vc-captions-ai > svg:first-child,
+.vc-captions-recap-head > svg:first-child,
+.vc-captions-recap-banner-main > svg:first-child,
 .vc-captions-newbar-recap svg {
     color: #a58cf0;
     filter: drop-shadow(0 0 4px rgb(155 114 203 / 45%));
     transition: transform 0.35s ease;
 }
 
-.vc-captions-ai:hover svg:first-child,
+.vc-captions-ai:hover > svg:first-child,
+.vc-captions-recap-banner-main:hover > svg:first-child,
 .vc-captions-newbar-recap:hover svg {
     transform: rotate(18deg) scale(1.1);
 }
@@ -1766,6 +1772,8 @@ button.vc-captions-recap-point:hover {
 .vc-captions-chatbox [class*="contents_"] > [class*="avatar_"],
 .vc-captions-chatbox [class*="contents_"] > [class*="avatarDecoration_"],
 .vc-captions-chatbox [class*="contents_"] > h3[class*="header_"],
+.vc-captions-chatbox [class*="header_"]:has([class*="username_"]),
+.vc-captions-chatbox [class*="header_"]:has(> [class*="headerText_"]),
 .vc-captions-chatbox [class*="timestampVisibleOnHover_"],
 .vc-captions-chatbox [class*="buttonContainer_"] {
     display: none !important;
@@ -1809,4 +1817,57 @@ button.vc-captions-recap-point:hover {
 
 .vc-captions-recap-float {
     z-index: 5;
+}
+
+/* While dragging across lines, no text selection at all: the box shows what's picked. */
+.vc-captions-linesel,
+.vc-captions-linesel * {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
+/* Copy and Recap at the box's bottom right. */
+.vc-captions-linebox-tools {
+    position: absolute;
+    right: 18px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transform: translateY(-50%);
+    pointer-events: auto;
+    animation: vc-ai-in 0.18s ease-out;
+}
+
+.vc-captions-linebox-tools .vc-captions-linebox-recap {
+    position: static;
+    transform: none;
+}
+
+.vc-captions-linebox-tools .vc-captions-linebox-recap:hover {
+    transform: translateY(-1px);
+}
+
+.vc-captions-linebox-copy {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid var(--border-subtle, rgb(255 255 255 / 10%));
+    border-radius: 999px;
+    background: var(--background-surface-highest, var(--background-floating, #18191c));
+    box-shadow: var(--shadow-low, 0 2px 6px rgb(0 0 0 / 25%));
+    color: var(--interactive-normal, var(--text-muted, #b5bac1));
+    cursor: pointer;
+    transition: color 0.15s, transform 0.2s;
+}
+
+.vc-captions-linebox-copy:hover {
+    color: var(--interactive-hover, var(--text-default, #dbdee1));
+    transform: translateY(-1px);
+}
+
+.vc-captions-linebox-copy svg {
+    width: 16px;
+    height: 16px;
 }
